@@ -1,0 +1,15 @@
+// Palette de Volt : graphite et ambre, sur deux niveaux de surface seulement.
+export global Theme {
+    in property <bool> dark: true;
+
+    out property <color> surface: dark ? #17191e : #fbfaf7;
+    out property <color> line: dark ? #2b2f37 : #e3e0d8;
+    out property <color> selected: dark ? #262a32 : #efece3;
+    out property <color> text: dark ? #eceae4 : #1c1e23;
+    out property <color> muted: dark ? #9a9da6 : #63666e;
+    out property <color> accent: dark ? #f2b632 : #a86c00;
+    out property <color> danger: dark ? #ff8a75 : #b3341c;
+
+    out property <length> pad: 16px;
+    out property <string> font: "Segoe UI";
+}

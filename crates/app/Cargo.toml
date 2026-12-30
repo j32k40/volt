@@ -1,0 +1,23 @@
+[package]
+name = "volt"
+description = "Lanceur Volt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+volt-core = { path = "../core" }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+toml = "1.2.3"
+volt-platform-windows = { path = "../platform-windows" }
+volt-ui = { path = "../ui" }
+
+[target.'cfg(windows)'.dev-dependencies]
+png = "0.18"
+volt-platform-windows = { path = "../platform-windows", features = ["testing"] }
+
+[lints]
+workspace = true

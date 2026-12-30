@@ -1,0 +1,187 @@
+//! Clavier, fenêtres et captures pour les tests de bout en bout. Compilé
+//! uniquement avec la fonction `testing`, jamais dans le produit.
+
+use crate::window::Window;
+use crate::{Result, wide};
+use volt_core::hotkey::{Hotkey, Key};
+use windows::Win32::Foundation::{E_FAIL, HWND, RECT};
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetPixel, ReleaseDC, SRCCOPY,
+    SelectObject,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_F1, VK_LWIN, VK_MENU, VK_SHIFT,
+    VK_SPACE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+};
+use windows::core::PCWSTR;
+
+pub use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN};
+
+fn event(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    }
+}
+
+fn send(inputs: &[INPUT]) -> Result<()> {
+    // SAFETY: `inputs` est un tableau valide d'éléments de la taille indiquée.
+    let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
+    if sent as usize == inputs.len() {
+        Ok(())
+    } else {
+        Err(E_FAIL.into())
+    }
+}
+
+pub fn press(vk: VIRTUAL_KEY) -> Result<()> {
+    send(&[
+        event(vk, 0, Default::default()),
+        event(vk, 0, KEYEVENTF_KEYUP),
+    ])
+}
+
+pub fn press_hotkey(h: Hotkey) -> Result<()> {
+    let mut keys = Vec::new();
+    for (on, vk) in [
+        (h.ctrl, VK_CONTROL),
+        (h.alt, VK_MENU),
+        (h.shift, VK_SHIFT),
+        (h.win, VK_LWIN),
+    ] {
+        if on {
+            keys.push(vk);
+        }
+    }
+    keys.push(match h.key {
+        Key::Space => VK_SPACE,
+        Key::Char(c) => VIRTUAL_KEY(c as u16),
+        Key::F(n) => VIRTUAL_KEY(VK_F1.0 + u16::from(n) - 1),
+    });
+    let down = keys.iter().map(|k| event(*k, 0, Default::default()));
+    let up = keys.iter().rev().map(|k| event(*k, 0, KEYEVENTF_KEYUP));
+    send(&down.chain(up).collect::<Vec<_>>())
+}
+
+/// Saisit du texte Unicode, accents compris.
+pub fn type_text(text: &str) -> Result<()> {
+    let inputs: Vec<INPUT> = text
+        .encode_utf16()
+        .flat_map(|u| {
+            [
+                event(VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE),
+                event(VIRTUAL_KEY(0), u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
+            ]
+        })
+        .collect();
+    send(&inputs)
+}
+
+pub fn find_window(title: &str) -> Option<Window> {
+    let title = wide(title).ok()?;
+    // SAFETY: `title` se termine par un zéro et vit pendant l'appel.
+    let hwnd = unsafe { FindWindowW(PCWSTR::null(), PCWSTR(title.as_ptr())) }.ok()?;
+    Some(Window::from_raw(hwnd.0 as isize))
+}
+
+pub fn foreground_title() -> String {
+    let mut text = [0u16; 256];
+    // SAFETY: le tampon et sa longueur sont transmis ensemble ; la valeur
+    // renvoyée est le nombre d'unités écrites.
+    let len = unsafe { GetWindowTextW(GetForegroundWindow(), &mut text) };
+    String::from_utf16_lossy(&text[..usize::try_from(len).unwrap_or(0)])
+}
+
+pub struct Capture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Window {
+    fn rect(self) -> Result<RECT> {
+        let mut r = RECT::default();
+        // SAFETY: `r` est valide pendant l'appel, l'identifiant est vérifié par Windows.
+        unsafe { GetWindowRect(HWND(self.raw() as *mut _), &mut r)? };
+        Ok(r)
+    }
+
+    /// Couleur (0xBBGGRR) réellement affichée à cette position de la fenêtre.
+    pub fn pixel_on_screen(self, dx: i32, dy: i32) -> Result<u32> {
+        let r = self.rect()?;
+        // SAFETY: le contexte d'écran est rendu après la lecture.
+        unsafe {
+            let dc = GetDC(None);
+            let color = GetPixel(dc, r.left + dx, r.top + dy);
+            ReleaseDC(None, dc);
+            Ok(color.0)
+        }
+    }
+
+    /// Ce que l'écran affiche à l'emplacement de la fenêtre.
+    pub fn capture(self) -> Result<Capture> {
+        let r = self.rect()?;
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut rgba = vec![0u8; usize::try_from(w * h * 4).map_err(|_| E_FAIL)?];
+        // SAFETY: `rgba` a la taille décrite par `info` ; le bitmap est désélectionné
+        // avant lecture, et tous les objets GDI créés ici sont libérés.
+        let lines = unsafe {
+            let screen = GetDC(None);
+            let memory = CreateCompatibleDC(Some(screen));
+            let bitmap = CreateCompatibleBitmap(screen, w, h);
+            let previous = SelectObject(memory, bitmap.into());
+            let copied = BitBlt(memory, 0, 0, w, h, Some(screen), r.left, r.top, SRCCOPY);
+            SelectObject(memory, previous);
+            let lines = GetDIBits(
+                memory,
+                bitmap,
+                0,
+                h as u32,
+                Some(rgba.as_mut_ptr().cast()),
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(memory);
+            ReleaseDC(None, screen);
+            copied?;
+            lines
+        };
+        if lines != h {
+            return Err(E_FAIL.into());
+        }
+        for p in rgba.as_chunks_mut::<4>().0 {
+            p.swap(0, 2);
+            p[3] = 255;
+        }
+        Ok(Capture {
+            width: w as u32,
+            height: h as u32,
+            rgba,
+        })
+    }
+}

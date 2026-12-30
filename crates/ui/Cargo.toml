@@ -1,0 +1,24 @@
+[package]
+name = "volt-ui"
+description = "Fenêtres de Volt, en Slint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+slint = { version = "1.19.1", default-features = false, features = [
+    "accessibility",
+    "backend-winit",
+    "compat-1-2",
+    "raw-window-handle-06",
+    "renderer-software",
+    "software-renderer-systemfonts",
+    "std",
+] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

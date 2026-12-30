@@ -1,0 +1,111 @@
+//! Placement et focus de la barre.
+
+use crate::Result;
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, IsWindow, IsWindowVisible,
+    SetForegroundWindow, SetWindowLongPtrW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+};
+
+/// Fenêtre désignée par sa valeur numérique. Un identifiant périmé ne provoque
+/// qu'une erreur : Windows le vérifie à chaque appel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window(isize);
+
+/// Écran où se trouve le pointeur, en pixels physiques.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub scale: f32,
+}
+
+impl Window {
+    pub fn from_raw(handle: isize) -> Self {
+        Self(handle)
+    }
+
+    pub fn raw(self) -> isize {
+        self.0
+    }
+
+    fn hwnd(self) -> HWND {
+        HWND(self.0 as *mut _)
+    }
+
+    /// Retire la barre de la barre des tâches et d'Alt+Tab, coins arrondis.
+    pub fn style_as_bar(self) -> Result<()> {
+        // SAFETY: Windows valide l'identifiant ; aucun pointeur n'est transmis.
+        unsafe {
+            let style = GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE);
+            let style = (style & !(WS_EX_APPWINDOW.0 as isize)) | WS_EX_TOOLWINDOW.0 as isize;
+            SetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE, style);
+        }
+        let round = DWMWCP_ROUND;
+        // SAFETY: `round` reste valide pendant l'appel et la taille est la sienne.
+        // L'attribut n'existe pas sous Windows 10 : l'échec y est normal.
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                self.hwnd(),
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&raw const round).cast(),
+                size_of_val(&round) as u32,
+            )
+        };
+        Ok(())
+    }
+
+    /// Demande le focus clavier. Windows peut refuser : le résultat est vérifié.
+    pub fn focus(self) -> bool {
+        // SAFETY: appels sans pointeur, identifiant vérifié par Windows.
+        unsafe {
+            let _ = SetForegroundWindow(self.hwnd());
+        }
+        self.has_focus()
+    }
+
+    pub fn has_focus(self) -> bool {
+        // SAFETY: appel sans argument.
+        unsafe { GetForegroundWindow() == self.hwnd() }
+    }
+
+    pub fn is_visible(self) -> bool {
+        // SAFETY: appels sans pointeur, identifiant vérifié par Windows.
+        unsafe { IsWindow(Some(self.hwnd())).as_bool() && IsWindowVisible(self.hwnd()).as_bool() }
+    }
+}
+
+pub fn screen_at_cursor() -> Result<Screen> {
+    let mut at = POINT::default();
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let (mut dpi_x, mut dpi_y) = (96, 96);
+    // SAFETY: tous les pointeurs visent des variables locales de la bonne taille,
+    // et `cbSize` est renseigné comme l'exige GetMonitorInfoW.
+    unsafe {
+        // Sans position connue (session verrouillée), l'écran principal convient.
+        let _ = GetCursorPos(&mut at);
+        let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info).ok()?;
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+    }
+    let area = info.rcWork;
+    Ok(Screen {
+        x: area.left,
+        y: area.top,
+        width: area.right - area.left,
+        height: area.bottom - area.top,
+        scale: dpi_x as f32 / 96.0,
+    })
+}

@@ -1,11 +1,13 @@
 //! Cœur portable de Volt : aucune dépendance à Windows, aucun accès disque.
 #![forbid(unsafe_code)]
 
+pub mod apps;
 pub mod calc;
 pub mod commands;
 pub mod config;
 pub mod fuzzy;
 pub mod hotkey;
+pub mod lang;
 pub mod text;
 pub mod units;
 pub mod usage;
