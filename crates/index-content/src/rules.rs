@@ -1,0 +1,218 @@
+//! Ce qui est indexé, et ce qui ne l'est jamais.
+
+use volt_core::extraction::Kind;
+
+/// Au-delà, un fichier texte est presque toujours un journal ou des données.
+pub const MAX_TEXT_FILE: u64 = 4 << 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Text,
+    Document(Kind),
+}
+
+const TEXT: &[&str] = &[
+    "adoc", "asm", "astro", "bas", "bat", "bib", "c", "cc", "clj", "cmake", "cmd", "conf", "cpp",
+    "cs", "css", "csv", "cxx", "dart", "diff", "ex", "exs", "f90", "fs", "go", "gradle", "graphql",
+    "h", "hpp", "hs", "htm", "html", "ini", "ipynb", "java", "jl", "js", "json", "jsonc", "jsx",
+    "kt", "less", "lisp", "log", "lua", "m", "md", "mdx", "ml", "nim", "org", "patch", "php", "pl",
+    "proto", "ps1", "psm1", "py", "r", "rb", "rs", "rst", "sass", "scala", "scss", "sh", "slint",
+    "sql", "srt", "svelte", "swift", "tex", "text", "toml", "ts", "tsv", "tsx", "txt", "vb", "vue",
+    "xml", "yaml", "yml", "zig",
+];
+
+/// Extensions de clés, certificats et coffres de mots de passe.
+const SECRET_EXTENSIONS: &[&str] = &[
+    "1pif",
+    "1pux",
+    "agilekeychain",
+    "asc",
+    "gpg",
+    "jks",
+    "kdb",
+    "kdbx",
+    "key",
+    "keychain",
+    "keystore",
+    "opvault",
+    "ovpn",
+    "p12",
+    "p8",
+    "pem",
+    "pfx",
+    "pgp",
+    "ppk",
+    "psafe3",
+    "rdp",
+    "wallet",
+];
+
+const SECRET_NAMES: &[&str] = &[
+    ".git-credentials",
+    ".htpasswd",
+    ".netrc",
+    ".npmrc",
+    ".pgpass",
+    ".pypirc",
+    "_netrc",
+    "authorized_keys",
+    "credentials",
+    "credentials.json",
+    "credentials.toml",
+    "key4.db",
+    "known_hosts",
+    "local.settings.json",
+    "login data",
+    "logins.json",
+    "secrets.json",
+    "secrets.toml",
+    "secrets.yaml",
+    "secrets.yml",
+    "wallet.dat",
+];
+
+/// Dossiers ignorés avec tout leur contenu : secrets, profils de navigateur, et
+/// dossiers techniques sans intérêt pour une recherche.
+const SKIPPED_FOLDERS: &[&str] = &[
+    "$recycle.bin",
+    ".aws",
+    ".azure",
+    ".docker",
+    ".git",
+    ".gnupg",
+    ".hg",
+    ".kube",
+    ".password-store",
+    ".ssh",
+    ".svn",
+    ".venv",
+    "__pycache__",
+    "node_modules",
+    "system volume information",
+];
+
+const BROWSER_PROFILES: &[&str] = &[
+    r"\google\chrome\user data",
+    r"\microsoft\edge\user data",
+    r"\chromium\user data",
+    r"\bravesoftware\brave-browser\user data",
+    r"\vivaldi\user data",
+    r"\opera software",
+    r"\mozilla\firefox",
+    r"\thunderbird\profiles",
+    r"\librewolf\profiles",
+    r"\zen\profiles",
+];
+
+fn lower_name(path: &str) -> String {
+    path.rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(path)
+        .to_lowercase()
+}
+
+/// Vrai pour un dossier à ne pas parcourir du tout.
+pub fn skip_folder(path: &str) -> bool {
+    let path = path.replace('/', "\\").to_lowercase();
+    SKIPPED_FOLDERS.contains(&lower_name(&path).as_str())
+        || BROWSER_PROFILES.iter().any(|p| {
+            path.find(p)
+                .is_some_and(|at| matches!(path.as_bytes().get(at + p.len()), None | Some(b'\\')))
+        })
+}
+
+/// Vrai pour un fichier dont le nom annonce un secret.
+fn is_secret(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    SECRET_EXTENSIONS.contains(&ext)
+        || SECRET_NAMES.contains(&name)
+        // .env, .env.local, prod.env, mais pas « environnement.txt ».
+        || name == ".env"
+        || name.starts_with(".env.")
+        || name.ends_with(".env")
+        // id_rsa, id_ed25519, id_rsa.bak…
+        || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].iter().any(|k| name.starts_with(k))
+}
+
+/// Façon de lire ce fichier, ou `None` s'il ne doit pas être indexé.
+pub fn classify(path: &str, size: u64) -> Option<Source> {
+    let name = lower_name(path);
+    if size == 0 || is_secret(&name) {
+        return None;
+    }
+    let (_, ext) = name.rsplit_once('.')?;
+    if let Some(kind) = Kind::from_extension(ext) {
+        // « ~$rapport.docx » : verrou d'Office, pas un document.
+        let fits = size <= volt_core::extraction::MAX_DOCUMENT as u64;
+        return (fits && !name.starts_with("~$")).then_some(Source::Document(kind));
+    }
+    (size <= MAX_TEXT_FILE && TEXT.binary_search(&ext).is_ok()).then_some(Source::Text)
+}
+
+/// Une clé privée collée dans un fichier texte ordinaire.
+pub fn contains_private_key(text: &str) -> bool {
+    text.contains("-----BEGIN") && text.contains("PRIVATE KEY")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_is_sorted_for_binary_search() {
+        assert!(TEXT.is_sorted());
+    }
+
+    #[test]
+    fn documents_and_code_are_read() {
+        assert_eq!(classify(r"C:\a\Notes.TXT", 10), Some(Source::Text));
+        assert_eq!(classify(r"C:\a\main.rs", 10), Some(Source::Text));
+        assert_eq!(classify(r"C:\a\environnement.txt", 10), Some(Source::Text));
+        assert_eq!(
+            classify(r"C:\a\Rapport.PDF", 10),
+            Some(Source::Document(Kind::Pdf))
+        );
+        assert_eq!(classify(r"C:\a\film.mkv", 10), None);
+        assert_eq!(classify(r"C:\a\sans-extension", 10), None);
+        assert_eq!(classify(r"C:\a\~$Rapport.docx", 10), None);
+        assert_eq!(classify(r"C:\a\gros.log", MAX_TEXT_FILE + 1), None);
+        assert_eq!(classify(r"C:\a\vide.txt", 0), None);
+    }
+
+    #[test]
+    fn secrets_are_never_read() {
+        for name in [
+            ".env",
+            ".env.local",
+            "prod.env",
+            "id_rsa",
+            "ID_ED25519",
+            "id_rsa.txt",
+            "server.key",
+            "cert.PEM",
+            "coffre.kdbx",
+            "credentials.json",
+            ".npmrc",
+            "logins.json",
+            "putty.ppk",
+        ] {
+            assert_eq!(classify(&format!(r"C:\a\{name}"), 10), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn private_places_are_not_walked() {
+        for dir in [
+            r"C:\Users\a\.ssh",
+            r"C:\p\node_modules",
+            r"C:\p\.GIT",
+            r"C:\Users\a\AppData\Local\Google\Chrome\User Data",
+            r"C:\Users\a\AppData\Local\Google\Chrome\User Data\Default",
+            r"C:\Users\a\AppData\Roaming\Mozilla\Firefox\Profiles\x",
+        ] {
+            assert!(skip_folder(dir), "{dir}");
+        }
+        assert!(!skip_folder(r"C:\Users\a\Documents"));
+        assert!(!skip_folder(r"C:\Mozilla\Firefox-notes"));
+    }
+}

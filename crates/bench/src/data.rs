@@ -86,3 +86,26 @@ pub fn names(count: usize) -> NameIndex {
     index.shrink();
     index
 }
+
+/// Documents texte de 2 à 12 ko, mots courants et mots rares. Renvoie la taille
+/// totale.
+pub fn documents(dir: &std::path::Path, count: usize) -> std::io::Result<usize> {
+    let mut rng = Rng(0x5EED_D0C5);
+    let mut total = 0;
+    for n in 0..count {
+        let folder = dir.join(format!("{:03}", n % 200));
+        std::fs::create_dir_all(&folder)?;
+        let mut text = String::new();
+        for i in 0..300 + rng.below(1_500) {
+            if rng.below(4) == 0 {
+                text.push_str(&format!("mot{}", rng.below(50_000)));
+            } else {
+                text.push_str(WORDS[rng.below(WORDS.len())]);
+            }
+            text.push(if i % 15 == 14 { '\n' } else { ' ' });
+        }
+        total += text.len();
+        std::fs::write(folder.join(format!("{n}.txt")), text)?;
+    }
+    Ok(total)
+}

@@ -39,6 +39,7 @@ jobs:
         run: |
           (Get-CimInstance Win32_Processor).Name
           cargo run --release --locked -p volt-bench -- names
+          cargo run --release --locked -p volt-bench -- content
 
   audit:
     runs-on: windows-latest

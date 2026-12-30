@@ -1,6 +1,6 @@
 //! Mesures reproductibles : mêmes données à chaque exécution (graine fixe).
 //!
-//! `volt-bench names [nombre]`
+//! `volt-bench names [nombre]` ou `volt-bench content [nombre]`
 #![forbid(unsafe_code)]
 
 mod data;
@@ -17,14 +17,18 @@ fn main() {
                 .unwrap_or(1_000_000);
             names(count);
         }
+        Some("content") => {
+            let count = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000);
+            content(count);
+        }
         _ => {
-            eprintln!("usage : volt-bench names [nombre]");
+            eprintln!("usage : volt-bench names|content [nombre]");
             std::process::exit(2);
         }
     }
 }
 
-fn report(label: &str, mut times: Vec<Duration>) {
+fn report_line(label: &str, mut times: Vec<Duration>) {
     times.sort_unstable();
     let at = |p: usize| times[(times.len() * p / 100).min(times.len() - 1)].as_secs_f64() * 1e3;
     println!(
@@ -82,5 +86,46 @@ fn names(count: usize) {
             }
         }
     }
-    report("frappe → résultats", times);
+    report_line("frappe → résultats", times);
+}
+
+fn content(count: usize) {
+    let dir = tempfile::tempdir().expect("dossier temporaire");
+    let docs = dir.path().join("docs");
+    let bytes = data::documents(&docs, count).expect("documents écrits");
+    let index = volt_index_content::ContentIndex::open(&dir.path().join("index")).expect("index");
+    let start = Instant::now();
+    let report =
+        volt_index_content::sync(&index, &[docs], &|_, _| None, &|| true).expect("indexation");
+    println!(
+        "{} documents ({:.1} Mo), indexés en {:.1} s",
+        report.indexed,
+        bytes as f64 / 1e6,
+        start.elapsed().as_secs_f64()
+    );
+    drop(index);
+    let start = Instant::now();
+    let index = volt_index_content::ContentIndex::open(&dir.path().join("index")).expect("index");
+    println!(
+        "index rouvert et vérifié en {:.0} ms",
+        start.elapsed().as_secs_f64() * 1e3
+    );
+
+    let mut times = Vec::new();
+    for _ in 0..10 {
+        for query in [
+            "rapport budget",
+            "données client",
+            "zzzz",
+            "module système",
+            "re",
+        ] {
+            for end in (1..=query.len()).filter(|n| query.is_char_boundary(*n)) {
+                let start = Instant::now();
+                std::hint::black_box(index.search(&query[..end], 20).expect("recherche"));
+                times.push(start.elapsed());
+            }
+        }
+    }
+    report_line("recherche de contenu", times);
 }

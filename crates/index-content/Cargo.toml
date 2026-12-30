@@ -1,0 +1,18 @@
+[package]
+name = "volt-index-content"
+description = "Recherche dans le contenu des documents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+encoding_rs = "0.8"
+tantivy = { version = "0.27.0", default-features = false, features = ["lz4-compression", "mmap"] }
+volt-core = { path = "../core" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -1,0 +1,316 @@
+//! Met l'index à jour par rapport au disque, fichier par fichier.
+
+use crate::index::{ContentIndex, Stamp};
+use crate::rules::{self, Source};
+use std::collections::HashSet;
+use std::fs::{self, Metadata};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+use volt_core::extraction::Kind;
+
+/// Enregistre régulièrement : une interruption ne perd que le dernier lot.
+const BATCH: usize = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Complete,
+    /// Arrêté par `go_on`. La prochaine mise à jour reprendra le reste.
+    Interrupted,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Report {
+    pub outcome: Outcome,
+    pub indexed: usize,
+    pub removed: usize,
+}
+
+/// `extract` lit un PDF ou un fichier Office, dans un processus isolé. `go_on` est
+/// consulté avant chaque fichier : il peut attendre (batterie) ou arrêter.
+pub fn sync(
+    index: &ContentIndex,
+    folders: &[PathBuf],
+    extract: &dyn Fn(Kind, &[u8]) -> Option<String>,
+    go_on: &dyn Fn() -> bool,
+) -> tantivy::Result<Report> {
+    let mut known = index.known()?;
+    let mut update = index.update()?;
+    let mut report = Report {
+        outcome: Outcome::Complete,
+        indexed: 0,
+        removed: 0,
+    };
+    let mut pending: Vec<PathBuf> = folders.to_vec();
+    let mut visited = HashSet::new();
+    // Dossiers illisibles pour l'instant (disque débranché, accès refusé) : leur
+    // contenu déjà indexé est conservé.
+    let mut unreadable: Vec<Vec<u8>> = Vec::new();
+
+    while let Some(dir) = pending.pop() {
+        if rules::skip_folder(&dir.to_string_lossy()) || !visited.insert(dir.clone()) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            unreadable.push(path_bytes(&dir));
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !go_on() {
+                update.commit()?;
+                report.outcome = Outcome::Interrupted;
+                return Ok(report);
+            }
+            let path = entry.path();
+            // Ne suit pas les liens : ni boucle, ni sortie du dossier choisi.
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if is_unwanted(&meta) {
+                continue;
+            }
+            if meta.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let Some(source) = rules::classify(&path.to_string_lossy(), meta.len()) else {
+                continue;
+            };
+            let key = path_bytes(&path);
+            let stamp = stamp(&meta);
+            if known.remove(&key) == Some(stamp) {
+                continue;
+            }
+            // Un document illisible est retenu avec un texte vide : il ne sera pas
+            // réessayé tant qu'il n'a pas changé.
+            let body = read(&path, source, extract).unwrap_or_default();
+            update.put(&key, stamp, &body)?;
+            report.indexed += 1;
+            if report.indexed.is_multiple_of(BATCH) {
+                update.commit()?;
+            }
+        }
+    }
+    for path in known.into_keys() {
+        if !unreadable.iter().any(|dir| path.starts_with(dir)) {
+            update.remove(&path);
+            report.removed += 1;
+        }
+    }
+    update.commit()?;
+    Ok(report)
+}
+
+fn stamp(meta: &Metadata) -> Stamp {
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    Stamp {
+        modified: modified.map_or(0, |d| d.as_millis() as u64),
+        size: meta.len(),
+    }
+}
+
+fn read(
+    path: &Path,
+    source: Source,
+    extract: &dyn Fn(Kind, &[u8]) -> Option<String>,
+) -> Option<String> {
+    let max = match source {
+        Source::Text => rules::MAX_TEXT_FILE,
+        Source::Document(_) => volt_core::extraction::MAX_DOCUMENT as u64,
+    };
+    let mut bytes = Vec::new();
+    // Le fichier peut grandir pendant la lecture : la limite s'applique ici aussi.
+    fs::File::open(path)
+        .ok()?
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > max {
+        return None;
+    }
+    let text = match source {
+        Source::Text => decode(&bytes)?,
+        Source::Document(kind) => extract(kind, &bytes)?,
+    };
+    (!rules::contains_private_key(&text)).then_some(text)
+}
+
+/// UTF-8, UTF-16 avec marque, ou Windows-1252. `None` pour un fichier binaire.
+fn decode(bytes: &[u8]) -> Option<String> {
+    if let Some((encoding, _)) = encoding_rs::Encoding::for_bom(bytes) {
+        return Some(encoding.decode(bytes).0.into_owned());
+    }
+    if bytes.contains(&0) {
+        return None;
+    }
+    Some(match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(),
+    })
+}
+
+#[cfg(windows)]
+fn path_bytes(path: &Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt;
+    volt_core::wtf8::from_wide(&path.as_os_str().encode_wide().collect::<Vec<_>>())
+}
+
+#[cfg(not(windows))]
+fn path_bytes(path: &Path) -> Vec<u8> {
+    path.as_os_str().as_encoded_bytes().to_vec()
+}
+
+/// Fichiers cachés, système, liens, et fichiers « en ligne seulement » : lire ces
+/// derniers déclencherait leur téléchargement.
+#[cfg(windows)]
+fn is_unwanted(meta: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x4_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    let unwanted = HIDDEN | SYSTEM | OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS;
+    // `is_symlink` couvre aussi les jonctions, mais pas les dossiers OneDrive, qui
+    // sont des points d'analyse ordinaires à parcourir.
+    meta.is_symlink() || meta.file_attributes() & unwanted != 0
+}
+
+#[cfg(not(windows))]
+fn is_unwanted(meta: &Metadata) -> bool {
+    meta.is_symlink()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn all(index: &ContentIndex, dir: &Path) -> Report {
+        sync(
+            index,
+            &[dir.join("docs")],
+            &|_, b| Some(String::from_utf8_lossy(b).into()),
+            &|| true,
+        )
+        .unwrap()
+    }
+
+    fn found(index: &ContentIndex, q: &str) -> Vec<String> {
+        let mut names: Vec<_> = index
+            .search(q, 10)
+            .unwrap()
+            .iter()
+            .map(|h| {
+                String::from_utf8_lossy(&h.path)
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn setup() -> (tempfile::TempDir, ContentIndex) {
+        let tmp = tempfile::tempdir().unwrap();
+        let docs = tmp.path().join("docs");
+        fs::create_dir_all(docs.join("sous/.ssh")).unwrap();
+        fs::write(docs.join("a.txt"), "Réunion budgétaire de janvier").unwrap();
+        fs::write(docs.join("sous/b.md"), "La réunion est annulée").unwrap();
+        fs::write(docs.join("c.pdf"), "contrat réunion").unwrap();
+        fs::write(docs.join("latin.txt"), b"d\xE9j\xE0 r\xE9union").unwrap();
+        fs::write(docs.join(".env"), "reunion=secret").unwrap();
+        fs::write(docs.join("sous/.ssh/config.txt"), "reunion").unwrap();
+        fs::write(
+            docs.join("cle.txt"),
+            "reunion\n-----BEGIN RSA PRIVATE KEY-----",
+        )
+        .unwrap();
+        fs::write(docs.join("binaire.txt"), b"reunion\0").unwrap();
+        let index = ContentIndex::open(&tmp.path().join("index")).unwrap();
+        (tmp, index)
+    }
+
+    #[test]
+    fn finds_words_prefixes_and_excerpts_but_no_secret() {
+        let (tmp, index) = setup();
+        all(&index, tmp.path());
+        assert_eq!(
+            found(&index, "reunion"),
+            ["a.txt", "b.md", "c.pdf", "latin.txt"]
+        );
+        assert_eq!(found(&index, "réunion budg"), ["a.txt"]);
+        assert_eq!(found(&index, "budg reunion"), Vec::<String>::new());
+        assert!(found(&index, "").is_empty() && found(&index, "!?").is_empty());
+        assert_eq!(
+            index.search("janvier", 5).unwrap()[0].excerpt,
+            "Réunion budgétaire de janvier"
+        );
+    }
+
+    #[test]
+    fn only_changes_are_read_again() {
+        let (tmp, index) = setup();
+        let first = all(&index, tmp.path());
+        assert_eq!((first.indexed, first.removed), (6, 0));
+        let again = all(&index, tmp.path());
+        assert_eq!((again.indexed, again.removed), (0, 0));
+        fs::write(tmp.path().join("docs/a.txt"), "tout autre chose").unwrap();
+        fs::remove_file(tmp.path().join("docs/c.pdf")).unwrap();
+        let changed = all(&index, tmp.path());
+        assert_eq!((changed.indexed, changed.removed), (1, 1));
+        assert_eq!(found(&index, "reunion"), ["b.md", "latin.txt"]);
+    }
+
+    #[test]
+    fn interruption_keeps_the_index_usable() {
+        let (tmp, index) = setup();
+        let left = Cell::new(3);
+        let r = sync(&index, &[tmp.path().join("docs")], &|_, _| None, &|| {
+            left.set(left.get() - 1);
+            left.get() > 0
+        });
+        assert_eq!(r.unwrap().outcome, Outcome::Interrupted);
+        assert_eq!(all(&index, tmp.path()).outcome, Outcome::Complete);
+        assert_eq!(found(&index, "annulee"), ["b.md"]);
+    }
+
+    #[test]
+    fn a_missing_folder_does_not_erase_its_documents() {
+        let (tmp, index) = setup();
+        all(&index, tmp.path());
+        fs::rename(tmp.path().join("docs"), tmp.path().join("debranche")).unwrap();
+        assert_eq!(all(&index, tmp.path()).removed, 0);
+        assert_eq!(found(&index, "annulee"), ["b.md"]);
+        // Un dossier retiré des réglages, lui, est oublié.
+        let r = sync(&index, &[], &|_, _| None, &|| true).unwrap();
+        assert_eq!((r.removed, index.len()), (6, 0));
+    }
+
+    #[test]
+    fn a_damaged_index_is_rebuilt() {
+        let (tmp, index) = setup();
+        all(&index, tmp.path());
+        drop(index);
+        let dir = tmp.path().join("index");
+        for entry in fs::read_dir(&dir).unwrap().flatten() {
+            if entry
+                .path()
+                .extension()
+                .is_some_and(|e| e == "store" || e == "term")
+            {
+                fs::write(entry.path(), b"abime").unwrap();
+            }
+        }
+        let index = ContentIndex::open(&dir).unwrap();
+        assert!(index.is_empty());
+        assert_eq!(all(&index, tmp.path()).indexed, 6);
+        drop(index);
+        assert_eq!(ContentIndex::open(&dir).unwrap().len(), 6);
+    }
+}
