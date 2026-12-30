@@ -1,0 +1,13 @@
+[package]
+name = "volt-bench"
+description = "Générateur de données et mesures de Volt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+volt-index-names = { path = "../index-names" }
+
+[lints]
+workspace = true

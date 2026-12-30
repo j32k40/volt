@@ -1,0 +1,105 @@
+# Modèle de menace
+
+Version couverte : v1.0. À relire avant chaque version (voir ROADMAP.md).
+
+## Ce que Volt protège
+
+- Le contenu et les noms des fichiers de l'utilisateur, y compris l'index.
+- L'intégrité de la session : Volt ne doit pas devenir un moyen d'exécuter du code.
+- La séparation entre comptes Windows d'une même machine.
+
+## Frontières de confiance
+
+| Composant | Privilèges | Entrées non fiables |
+| --- | --- | --- |
+| `volt.exe` (interface, index) | utilisateur, jamais élevé | noms de fichiers, réponses du service et de l'extracteur, fichiers de réglages et d'index |
+| `volt-extract.exe` | jeton restreint, intégrité basse, job limité | contenu des PDF et fichiers Office |
+| `volt-service.exe` (optionnel) | service Windows, lecture de volume | tout message reçu sur le canal nommé, structures NTFS |
+
+## Menaces et parades
+
+### T1. Fichier piégé (PDF, docx, pptx, xlsx)
+
+Risque : exécution de code, blocage, épuisement mémoire, bombe de décompression.
+
+- Extraction dans un processus séparé, à jeton restreint et intégrité basse, placé
+  dans un job : mémoire plafonnée, aucun processus enfant, fin avec le parent.
+- Le parent ouvre le fichier et transmet son contenu : l'extracteur ne reçoit
+  aucun chemin et n'a pas besoin d'accès au disque.
+- Délai maximal par fichier, tailles d'entrée, de décompression et de sortie
+  bornées ; au-delà, le processus est tué et le fichier marqué en échec.
+- Aucune entité XML externe ni DTD ; aucune macro n'est lue.
+
+### T2. Nom de fichier hostile
+
+Risque : injection de commande, affichage trompeur, plantage.
+
+- Aucun nom n'entre dans une ligne de commande. L'ouverture passe par
+  `ShellExecuteExW` avec le chemin seul, sans paramètre ; l'affichage dans
+  l'Explorateur passe par `SHOpenFolderAndSelectItems`.
+- Caractères de contrôle et marques bidirectionnelles rendus visibles à l'écran,
+  pour qu'un `exe` ne puisse pas se faire passer pour un `txt`.
+- Noms UTF-16 invalides conservés sans perte pour l'ouverture, remplacés à
+  l'affichage.
+- Ouvrir un exécutable trouvé par Volt suit les contrôles normaux de Windows
+  (SmartScreen, UAC, marque de provenance), qui ne sont jamais contournés.
+
+### T3. Autre processus local du même utilisateur
+
+Un tel processus a déjà les droits de l'utilisateur. Volt ne prétend pas s'en
+protéger, mais n'élargit pas ses possibilités : aucun canal d'écoute dans
+`volt.exe` hormis le signal d'instance unique, qui sait seulement afficher la
+barre.
+
+### T4. Autre utilisateur de la machine
+
+- Index, réglages et journaux sous `%LOCALAPPDATA%\Volt`, avec une ACL protégée
+  limitée à l'utilisateur (et SYSTEM).
+- L'objet d'instance unique est propre à la session.
+
+### T5. Service privilégié d'indexation NTFS (désactivé par défaut)
+
+Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
+
+- Le service ne sait que lire : MFT et journal USN. Aucune commande d'écriture ni
+  d'exécution n'existe dans le protocole.
+- Canal nommé : clients distants refusés, première instance exigée, ACL limitée
+  aux utilisateurs authentifiés locaux, messages de taille bornée et validés
+  avant toute allocation.
+- Avant de répondre, le service prend l'identité du client et vérifie que celui-ci
+  peut lister le dossier parent. Un nom non accessible n'est ni renvoyé, ni
+  compté, ni signalé par une erreur distincte.
+- Le client vérifie que le serveur du canal est bien le service attendu.
+- Privilèges inutiles retirés du compte de service.
+
+### T6. Fichiers de Volt corrompus ou modifiés
+
+- Index versionné avec somme de contrôle, longueurs vérifiées avant allocation ;
+  s'il est invalide, il est supprimé puis reconstruit.
+- Réglages invalides : valeurs par défaut, et l'ancien fichier est conservé.
+
+### T7. Secrets dans l'index de contenu
+
+- Le contenu n'est indexé que dans les dossiers choisis par l'utilisateur.
+- Exclus par défaut : clés privées, `.env`, coffres de mots de passe, profils de
+  navigateur, fichiers système ou cachés.
+- Ces règles reconnaissent des noms et des emplacements : un secret collé dans un
+  `.txt` ordinaire sera indexé. Cette limite est documentée pour l'utilisateur.
+
+### T8. Dépendances et chaîne de publication
+
+- Versions verrouillées, `cargo-deny` et `cargo-audit` à chaque CI.
+- Actions GitHub épinglées par empreinte de commit, jeton en lecture seule par
+  défaut, droit d'écriture limité à la publication.
+- Sommes SHA-256 publiées. Les binaires ne sont pas signés : SmartScreen
+  affichera un avertissement, et Volt n'explique pas comment le contourner.
+
+### T9. Réseau
+
+- `volt.exe` n'ouvre aucune connexion. La recherche web ouvre une adresse
+  `https` dans le navigateur par défaut, avec la requête encodée.
+- Seuls les schémas `https` et `http` sont acceptés dans les raccourcis web.
+
+## Hors du modèle
+
+Administrateur malveillant, noyau compromis, accès physique au disque non chiffré.
