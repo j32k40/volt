@@ -142,7 +142,7 @@ export component Bar inherits Window {
                     root.path-copied(root.current);
                     return accept;
                 }
-                if (event.text == "," && event.modifiers.control) { root.settings-requested(); return accept; }
+                if (event.text == "k" && event.modifiers.control) { root.settings-requested(); return accept; }
                 if (event.text == Key.Escape) { root.dismissed(); return accept; }
                 return reject;
             }

@@ -1,6 +1,7 @@
 //! Pilote le vrai `volt.exe` : raccourci clavier, frappe, capture, lancement.
 #![cfg(windows)]
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -19,15 +20,32 @@ struct Volt {
 
 impl Volt {
     fn start() -> Self {
-        let dir = std::env::temp_dir().join(format!("volt-e2e-{}", std::process::id()));
+        // Pas le dossier temporaire : il est souvent désigné par un nom court (8.3),
+        // alors que l'index ne connaît que les noms longs.
+        let dir = PathBuf::from(std::env::var_os("PUBLIC").unwrap())
+            .join(format!("volt-e2e-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("data")).unwrap();
         std::fs::copy(env!("CARGO_BIN_EXE_volt"), dir.join("volt.exe")).unwrap();
         std::fs::write(dir.join("portable.txt"), "").unwrap();
+        let extractor = Path::new(env!("CARGO_BIN_EXE_volt")).with_file_name("volt-extract.exe");
+        std::fs::copy(extractor, dir.join("volt-extract.exe")).unwrap();
+        let docs = dir.join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
         std::fs::write(
-            dir.join("data/settings.toml"),
-            format!("hotkey = '{HOTKEY}'\ntheme = 'dark'\nlanguage = 'fr'"),
+            docs.join("notes.md"),
+            "Le quetzalcoatlus était un ptérosaure géant.",
         )
         .unwrap();
+        std::fs::write(
+            docs.join("fossile.docx"),
+            docx("Un archaeopteryx bien conservé"),
+        )
+        .unwrap();
+        let settings = format!(
+            "hotkey = '{HOTKEY}'\ntheme = 'dark'\nlanguage = 'fr'\ncontent_folders = ['{}']",
+            docs.display()
+        );
+        std::fs::write(dir.join("data/settings.toml"), settings).unwrap();
         let child = Command::new(dir.join("volt.exe")).spawn().unwrap();
         Self { child, dir }
     }
@@ -69,56 +87,98 @@ fn save(window: Window, name: &str) {
         .unwrap();
 }
 
+const LIMIT: Duration = Duration::from_secs(10);
+
+/// Ouvre la barre, saisit `text` et attend un peu les résultats.
+fn ask(bar: Window, hotkey: Hotkey, text: &str) {
+    if !bar.is_visible() {
+        testing::press_hotkey(hotkey).unwrap();
+    }
+    wait("focus", LIMIT, || bar.has_focus().then_some(()));
+    testing::type_text(text).unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+}
+
+fn close(bar: Window) {
+    testing::press(VK_ESCAPE).unwrap();
+    wait("fermeture", LIMIT, || (!bar.is_visible()).then_some(()));
+}
+
+fn close_notepad() {
+    let _ = Command::new("taskkill")
+        .args(["/IM", "notepad.exe", "/F"])
+        .output();
+}
+
+/// Répète une recherche jusqu'à ce que « copier le chemin » donne `expected` : les
+/// index se remplissent en arrière-plan.
+fn wait_for_path(bar: Window, hotkey: Hotkey, query: &str, expected: &Path, limit: Duration) {
+    let start = Instant::now();
+    loop {
+        ask(bar, hotkey, query);
+        testing::press_hotkey(Hotkey::parse("Ctrl+Shift+C").unwrap()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let got = testing::clipboard_text();
+        if got.eq_ignore_ascii_case(expected.to_str().unwrap()) {
+            println!(
+                "« {query} » trouvé après {:.1} s",
+                start.elapsed().as_secs_f64()
+            );
+            return;
+        }
+        if bar.is_visible() {
+            close(bar);
+        }
+        assert!(
+            start.elapsed() < limit,
+            "« {query} » introuvable, copié : {got:?}"
+        );
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+fn docx(text: &str) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file(
+        "word/document.xml",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    write!(zip, "<w:document><w:p><w:t>{text}</w:t></w:p></w:document>").unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+/// Un seul test : le clavier et le premier plan sont uniques sur la machine.
 #[test]
-fn hotkey_type_and_launch() {
-    let limit = Duration::from_secs(10);
+fn the_real_app_from_end_to_end() {
     let volt = Volt::start();
     let hotkey = Hotkey::parse(HOTKEY).unwrap();
 
-    // L'appli démarre masquée : le premier appui qui ouvre la barre prouve que le
-    // raccourci est actif.
+    // Lancé à la main, Volt montre sa barre.
     let bar = wait("première ouverture", Duration::from_secs(30), || {
-        testing::press_hotkey(hotkey).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
         testing::find_window("Volt").filter(|w| w.is_visible())
     });
-    wait("focus", limit, || bar.has_focus().then_some(()));
+    wait("focus", LIMIT, || bar.has_focus().then_some(()));
     save(bar, "1-vide");
-
     testing::type_text("été 12*12").unwrap();
     std::thread::sleep(Duration::from_millis(500));
     save(bar, "2-accents");
-    testing::press(VK_ESCAPE).unwrap();
-    wait("fermeture", limit, || (!bar.is_visible()).then_some(()));
+    close(bar);
 
-    let mut times = Vec::new();
-    for _ in 0..40 {
-        std::thread::sleep(Duration::from_millis(60));
-        let start = Instant::now();
-        testing::press_hotkey(hotkey).unwrap();
-        // Mesure ce que voit l'utilisateur : la couleur réellement à l'écran.
-        wait("barre affichée", limit, || {
-            (bar.is_visible() && bar.pixel_on_screen(300, 50).ok() == Some(SURFACE)).then_some(())
-        });
-        times.push(start.elapsed());
-        wait("focus", limit, || bar.has_focus().then_some(()));
-        testing::press(VK_ESCAPE).unwrap();
-        wait("fermeture", limit, || (!bar.is_visible()).then_some(()));
-    }
-    times.sort();
-    println!(
-        "MESURE raccourci → barre visible : p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms ({} mesures)",
-        times[20].as_secs_f64() * 1e3,
-        times[38].as_secs_f64() * 1e3,
-        times[39].as_secs_f64() * 1e3,
-        times.len()
+    measure_opening(bar, hotkey);
+
+    ask(bar, hotkey, "redemarrer");
+    testing::press(VK_RETURN).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    save(bar, "3-confirmation");
+    assert!(
+        bar.is_visible(),
+        "redémarrer doit demander une confirmation"
     );
+    close(bar);
 
-    testing::press_hotkey(hotkey).unwrap();
-    wait("focus", limit, || bar.has_focus().then_some(()));
-    testing::type_text("notpad").unwrap();
-    std::thread::sleep(Duration::from_millis(800));
-    save(bar, "3-applis");
+    ask(bar, hotkey, "notpad");
+    save(bar, "4-applis");
     testing::press(VK_RETURN).unwrap();
     wait(
         "Bloc-notes au premier plan",
@@ -130,10 +190,82 @@ fn hotkey_type_and_launch() {
         },
     );
     assert!(!bar.is_visible());
-    let _ = Command::new("taskkill")
-        .args(["/IM", "notepad.exe", "/F"])
-        .output();
+    close_notepad();
+    wait("usage enregistré", LIMIT, || {
+        std::fs::read_to_string(volt.dir.join("data/usage.toml"))
+            .ok()
+            .filter(|u| u.contains("app:"))
+    });
 
-    let usage = std::fs::read_to_string(volt.dir.join("data/usage.toml")).unwrap();
-    assert!(usage.contains("app:"), "{usage}");
+    // Contenu : texte simple, puis docx lu par le processus isolé.
+    let docs = volt.dir.join("docs");
+    let limit = Duration::from_secs(120);
+    wait_for_path(bar, hotkey, "quetzalcoatlus", &docs.join("notes.md"), limit);
+    wait_for_path(
+        bar,
+        hotkey,
+        "archaeopteryx",
+        &docs.join("fossile.docx"),
+        limit,
+    );
+    ask(bar, hotkey, "quetzalcoatlus");
+    save(bar, "5-contenu");
+    close(bar);
+
+    // Noms : disque entier parcouru, puis changements en direct.
+    let fresh = volt.dir.join("zorglub-7431.txt");
+    std::fs::write(&fresh, "bonjour").unwrap();
+    wait_for_path(
+        bar,
+        hotkey,
+        "zorglub-7431",
+        &fresh,
+        Duration::from_secs(300),
+    );
+    let renamed = volt.dir.join("zorglonde-7431.txt");
+    std::fs::rename(&fresh, &renamed).unwrap();
+    wait_for_path(bar, hotkey, "zorglonde", &renamed, Duration::from_secs(5));
+    ask(bar, hotkey, "zorglonde");
+    save(bar, "6-fichiers");
+    testing::press(VK_RETURN).unwrap();
+    wait("fichier ouvert", Duration::from_secs(20), || {
+        testing::foreground_title()
+            .contains("zorglonde")
+            .then_some(())
+    });
+    close_notepad();
+
+    // Réglages, ouverts au clavier.
+    ask(bar, hotkey, "x");
+    testing::press_hotkey(Hotkey::parse("Ctrl+K").unwrap()).unwrap();
+    let settings = wait("réglages", LIMIT, || {
+        testing::find_window("Volt – Réglages").filter(|w| w.is_visible())
+    });
+    std::thread::sleep(Duration::from_millis(800));
+    save(settings, "7-reglages");
+}
+
+fn measure_opening(bar: Window, hotkey: Hotkey) {
+    let mut times = Vec::new();
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(60));
+        let start = Instant::now();
+        testing::press_hotkey(hotkey).unwrap();
+        // Mesure ce que voit l'utilisateur : la couleur réellement à l'écran.
+        wait("barre affichée", LIMIT, || {
+            (bar.is_visible() && bar.pixel_on_screen(300, 50).ok() == Some(SURFACE)).then_some(())
+        });
+        times.push(start.elapsed());
+        wait("focus", LIMIT, || bar.has_focus().then_some(()));
+        close(bar);
+    }
+    times.sort();
+    let ms = |i: usize| times[i].as_secs_f64() * 1e3;
+    println!(
+        "MESURE raccourci → barre visible : p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms ({} mesures)",
+        ms(20),
+        ms(38),
+        ms(39),
+        times.len()
+    );
 }

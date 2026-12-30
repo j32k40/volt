@@ -4,12 +4,15 @@
 use crate::window::Window;
 use crate::{Result, wide};
 use volt_core::hotkey::{Hotkey, Key};
-use windows::Win32::Foundation::{E_FAIL, HWND, RECT};
+use windows::Win32::Foundation::{E_FAIL, HGLOBAL, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetPixel, ReleaseDC, SRCCOPY,
     SelectObject,
 };
+use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_F1, VK_LWIN, VK_MENU, VK_SHIFT,
@@ -18,7 +21,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
 };
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, PWSTR};
 
 pub use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN};
 
@@ -87,6 +90,29 @@ pub fn type_text(text: &str) -> Result<()> {
         })
         .collect();
     send(&inputs)
+}
+
+/// Texte du presse-papiers, vide s'il est occupé ou contient autre chose.
+pub fn clipboard_text() -> String {
+    // SAFETY: le bloc appartient au presse-papiers, reste ouvert et verrouillé
+    // pendant la copie, et contient une chaîne terminée par un zéro
+    // (CF_UNICODETEXT).
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return String::new();
+        }
+        let mut text = String::new();
+        if let Ok(data) = GetClipboardData(u32::from(CF_UNICODETEXT.0)) {
+            let block = HGLOBAL(data.0);
+            let start = GlobalLock(block);
+            if !start.is_null() {
+                text = String::from_utf16_lossy(PWSTR(start.cast()).as_wide());
+                let _ = GlobalUnlock(block);
+            }
+        }
+        let _ = CloseClipboard();
+        text
+    }
 }
 
 pub fn find_window(title: &str) -> Option<Window> {

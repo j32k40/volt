@@ -19,6 +19,7 @@ volt-ui = { path = "../ui" }
 
 [target.'cfg(windows)'.dev-dependencies]
 png = "0.18"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 volt-platform-windows = { path = "../platform-windows", features = ["testing"] }
 
 [lints]

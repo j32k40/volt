@@ -5613,6 +5613,7 @@ dependencies = [
  "volt-index-names",
  "volt-platform-windows",
  "volt-ui",
+ "zip",
 ]
 
 [[package]]
