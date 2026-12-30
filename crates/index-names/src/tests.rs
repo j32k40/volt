@@ -2,6 +2,12 @@ use super::*;
 use proptest::prelude::*;
 use std::collections::BTreeMap;
 
+/// Chemin écrit avec `\`, converti vers le séparateur du système.
+fn native(path: &str) -> Vec<u8> {
+    path.replace('\\', std::path::MAIN_SEPARATOR_STR)
+        .into_bytes()
+}
+
 fn sample() -> (NameIndex, Id, Id) {
     let mut ix = NameIndex::new();
     let c = ix.insert(None, b"C:", true).unwrap();
@@ -52,8 +58,8 @@ fn renaming_a_folder_moves_its_content() {
     let (mut ix, c, docs) = sample();
     ix.rename(docs, Some(c), b"Archives").unwrap();
     assert!(names(&ix, "documents").is_empty());
-    let id = ix.find_path(br"C:\Archives\rapport.txt").unwrap();
-    assert_eq!(ix.path(id).unwrap(), br"C:\Archives\rapport.txt");
+    let id = ix.find_path(&native(r"C:\Archives\rapport.txt")).unwrap();
+    assert_eq!(ix.path(id).unwrap(), native(r"C:\Archives\rapport.txt"));
 }
 
 #[test]
@@ -61,7 +67,7 @@ fn removing_a_folder_hides_its_content() {
     let (mut ix, c, docs) = sample();
     ix.remove(docs);
     assert!(names(&ix, "rapport").is_empty());
-    assert_eq!(ix.find_path(br"C:\Documents"), None);
+    assert_eq!(ix.find_path(&native(r"C:\Documents")), None);
     let again = ix.insert(Some(c), b"Documents", true).unwrap();
     assert!(ix.find(Some(again), b"rapport.txt").is_none());
     assert_eq!(ix.compact().len(), 2);
@@ -72,7 +78,7 @@ fn a_folder_cannot_move_into_itself() {
     let (mut ix, _, docs) = sample();
     let sub = ix.insert(Some(docs), b"sub", true).unwrap();
     ix.rename(docs, Some(sub), b"x").unwrap();
-    assert_eq!(ix.path(sub).unwrap(), br"C:\Documents\sub");
+    assert_eq!(ix.path(sub).unwrap(), native(r"C:\Documents\sub"));
 }
 
 #[test]
@@ -144,7 +150,7 @@ proptest! {
                     let parent = pick(&model, p, true);
                     let path = format!("{parent}\\{name}");
                     if let std::collections::btree_map::Entry::Vacant(slot) = model.entry(path) {
-                        let id = ix.find_path(parent.as_bytes());
+                        let id = ix.find_path(&native(&parent));
                         ix.insert(id, name.as_bytes(), dir).unwrap();
                         slot.insert(dir);
                     }
@@ -152,7 +158,7 @@ proptest! {
                 Op::Remove(n) => {
                     let path = pick(&model, n, false);
                     if path != "C:" {
-                        ix.remove(ix.find_path(path.as_bytes()).unwrap());
+                        ix.remove(ix.find_path(&native(&path)).unwrap());
                         drop_tree(&mut model, &path);
                     }
                 }
@@ -166,8 +172,8 @@ proptest! {
                     if from == "C:" || inside || over_parent || from == to {
                         continue;
                     }
-                    let id = ix.find_path(from.as_bytes()).unwrap();
-                    ix.rename(id, ix.find_path(parent.as_bytes()), name.as_bytes()).unwrap();
+                    let id = ix.find_path(&native(&from)).unwrap();
+                    ix.rename(id, ix.find_path(&native(&parent)), name.as_bytes()).unwrap();
                     drop_tree(&mut model, &to);
                     let old = format!("{from}\\");
                     model = model.into_iter().map(|(k, d)| {
@@ -182,13 +188,13 @@ proptest! {
         ix.save(&mut file).unwrap();
         for ix in [&ix, &ix.compact(), &NameIndex::load(&file).unwrap()] {
             for (path, dir) in &model {
-                let id = ix.find_path(path.as_bytes());
+                let id = ix.find_path(&native(path));
                 prop_assert!(id.is_some(), "{path}");
                 prop_assert_eq!(ix.is_dir(id.unwrap()), *dir);
             }
             for q in ["a", "e", "bc", "c:"] {
                 let mut got: Vec<_> = ix.search(q, 1000, &|| false).unwrap().iter()
-                    .map(|h| String::from_utf8(ix.path(h.id).unwrap()).unwrap()).collect();
+                    .map(|h| String::from_utf8(ix.path(h.id).unwrap()).unwrap().replace('/', "\\")).collect();
                 got.sort();
                 let want: Vec<_> = model.keys()
                     .filter(|k| volt_core::text::fold(k.rsplit('\\').next().unwrap()).contains(q))

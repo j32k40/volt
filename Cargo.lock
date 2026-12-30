@@ -5614,6 +5614,7 @@ dependencies = [
  "memchr",
  "proptest",
  "rayon",
+ "tempfile",
  "volt-core",
  "xxhash-rust",
 ]
@@ -5622,8 +5623,17 @@ dependencies = [
 name = "volt-platform-windows"
 version = "1.0.0"
 dependencies = [
+ "tempfile",
  "volt-core",
  "windows 0.101.0",
+]
+
+[[package]]
+name = "volt-sandbox-probe"
+version = "1.0.0"
+dependencies = [
+ "volt-core",
+ "volt-platform-windows",
 ]
 
 [[package]]

@@ -63,3 +63,76 @@ fn a_screen_is_found() {
     println!("{s:?}");
     assert!(s.width > 0 && s.height > 0 && s.scale >= 1.0);
 }
+
+#[test]
+fn disk_changes_arrive_live() {
+    use volt_core::files::Change;
+    use volt_platform_windows::drives::{self, Event};
+
+    assert!(
+        drives::local()
+            .iter()
+            .any(|d| d == std::path::Path::new(r"C:\"))
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().to_owned();
+    let (tx, rx) = mpsc::channel();
+    let watcher = drives::watch(&root, move |e| {
+        if let Event::Changes(list) = e {
+            list.into_iter().for_each(|c| tx.send(c).unwrap());
+        }
+    })
+    .unwrap();
+    let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    std::fs::write(root.join("été.txt"), "").unwrap();
+    assert_eq!(next(), Change::Added(root.join("été.txt")));
+    std::fs::rename(root.join("été.txt"), root.join("b.txt")).unwrap();
+    assert_eq!(
+        next(),
+        Change::Renamed(root.join("été.txt"), root.join("b.txt"))
+    );
+    std::fs::remove_file(root.join("b.txt")).unwrap();
+    assert_eq!(next(), Change::Removed(root.join("b.txt")));
+    drop(watcher);
+}
+
+#[test]
+fn too_many_changes_are_reported_as_overflow() {
+    use volt_platform_windows::drives::{self, Event};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let _watcher = drives::watch(tmp.path(), move |e| {
+        if matches!(e, Event::Overflow) {
+            let _ = tx.send(());
+        }
+        // Un lecteur lent, pour que le tampon du noyau déborde.
+        std::thread::sleep(Duration::from_millis(300));
+    })
+    .unwrap();
+    let long = "x".repeat(120);
+    for i in 0..4_000 {
+        std::fs::write(tmp.path().join(format!("{long}{i}")), "").unwrap();
+    }
+    rx.recv_timeout(Duration::from_secs(20)).unwrap();
+}
+
+#[test]
+fn private_folder_is_closed_to_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("prive");
+    std::fs::create_dir(&dir).unwrap();
+    volt_platform_windows::acl::make_private(&dir).unwrap();
+    std::fs::write(dir.join("a"), "").unwrap();
+    for path in [dir.clone(), dir.join("a")] {
+        let out = std::process::Command::new("icacls")
+            .arg(&path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        println!("{text}");
+        // Exactement deux droits : l'utilisateur et le système.
+        assert_eq!(text.matches(":(").count(), 2, "{text}");
+        assert!(text.contains("SYSTEM") && !text.contains("Everyone") && !text.contains("BUILTIN"));
+    }
+}

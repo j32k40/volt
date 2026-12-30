@@ -1,0 +1,16 @@
+[package]
+name = "volt-sandbox-probe"
+description = "Programme hostile servant à tester le bac à sable. Jamais livré."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+volt-core = { path = "../core" }
+
+[target.'cfg(windows)'.dev-dependencies]
+volt-platform-windows = { path = "../platform-windows" }
+
+[lints]
+workspace = true

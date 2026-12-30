@@ -1,0 +1,299 @@
+//! Exécute `volt-extract` sans aucun droit, sur un seul document.
+//!
+//! Le processus tourne dans un AppContainer sans capacité : ni réseau, ni accès
+//! aux fichiers de l'utilisateur. Un job limite sa mémoire, lui interdit de créer
+//! un autre processus, et le tue avec Volt.
+
+use crate::handle::Handle;
+use crate::{Error, Result, acl, wide};
+use std::fs::File;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::FromRawHandle;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+use volt_core::extraction::{Kind, read_response, write_request};
+use windows::Win32::Foundation::{
+    E_FAIL, ERROR_ALREADY_EXISTS, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+};
+use windows::Win32::Security::Isolation::{
+    CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
+};
+use windows::Win32::Security::{FreeSid, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES};
+use windows::Win32::System::JobObjects::{
+    CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_JOB_MEMORY,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PRIORITY_CLASS, JOB_OBJECT_UILIMIT,
+    JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    TerminateJobObject,
+};
+use windows::Win32::System::Pipes::CreatePipe;
+use windows::Win32::System::Threading::{
+    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, IDLE_PRIORITY_CLASS, InitializeProcThreadAttributeList,
+    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
+    UpdateProcThreadAttribute,
+};
+use windows::core::{PCWSTR, PWSTR};
+
+const CONTAINER: &str = "Volt.Extract";
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub time: Duration,
+    pub memory: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            time: Duration::from_secs(20),
+            memory: 512 << 20,
+        }
+    }
+}
+
+struct Container(PSID);
+
+impl Drop for Container {
+    fn drop(&mut self) {
+        // SAFETY: SID alloué par Windows pour l'appelant, libéré une seule fois.
+        unsafe { FreeSid(self.0) };
+    }
+}
+
+fn container() -> Result<Container> {
+    let name = wide(CONTAINER)?;
+    let name = PCWSTR(name.as_ptr());
+    // SAFETY: `name` se termine par un zéro et vit pendant les deux appels.
+    unsafe {
+        match CreateAppContainerProfile(name, name, name, None) {
+            Err(e) if e.code() == ERROR_ALREADY_EXISTS.to_hresult() => {
+                DeriveAppContainerSidFromAppContainerName(name).map(Container)
+            }
+            other => other.map(Container),
+        }
+    }
+}
+
+pub struct Extractor {
+    exe: PathBuf,
+    limits: Limits,
+    container: Container,
+}
+
+// SAFETY: le SID est une zone mémoire jamais modifiée après sa création, lisible
+// depuis tout fil et libérée une seule fois.
+unsafe impl Send for Extractor {}
+
+impl Extractor {
+    /// Échoue si le bac à sable n'est pas disponible : aucun document n'est alors
+    /// lu, plutôt que de le lire sans protection.
+    pub fn new(exe: &Path, limits: Limits) -> Result<Self> {
+        let container = container()?;
+        acl::allow_execute(exe, &acl::sid_text(container.0)?)?;
+        Ok(Self {
+            exe: exe.to_owned(),
+            limits,
+            container,
+        })
+    }
+
+    /// Texte du document. `None` s'il est illisible, trop long à traiter, ou si le
+    /// processus a échoué.
+    pub fn extract(&self, kind: Kind, document: &[u8]) -> Option<String> {
+        self.run(kind, document).ok().flatten()
+    }
+
+    fn run(&self, kind: Kind, document: &[u8]) -> Result<Option<String>> {
+        let job = self.job()?;
+        let (child_in, mut parent_in) = pipe::<Handle, File>(true)?;
+        let (parent_out, child_out) = pipe::<File, Handle>(false)?;
+        self.spawn(&job, child_in, child_out)?;
+
+        std::thread::scope(|s| {
+            // Écrire et lire en même temps : un processus qui ne lit pas tout, ou
+            // qui répond trop tôt, ne peut pas bloquer Volt.
+            s.spawn(move || {
+                // Le tube se ferme à la fin de ce fil.
+                let _ = write_request(&mut parent_in, kind, document);
+            });
+            let (tx, rx) = mpsc::channel();
+            s.spawn(move || {
+                let _ = tx.send(read_response(parent_out));
+            });
+            let answer = rx.recv_timeout(self.limits.time);
+            // Tuer le job ferme les tubes, ce qui termine les deux fils.
+            // SAFETY: `job` est ouvert.
+            let _ = unsafe { TerminateJobObject(job.0, 1) };
+            match answer {
+                Ok(text) => text.map_err(Error::from),
+                Err(_) => Err(E_FAIL.into()),
+            }
+        })
+    }
+
+    fn job(&self) -> Result<Handle> {
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+            | JOB_OBJECT_LIMIT_JOB_MEMORY
+            | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+        limits.BasicLimitInformation.ActiveProcessLimit = 1;
+        limits.BasicLimitInformation.PriorityClass = IDLE_PRIORITY_CLASS.0;
+        limits.JobMemoryLimit = self.limits.memory;
+        // Toutes les restrictions d'interface : presse-papiers, bureau, raccourcis…
+        let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
+            UIRestrictionsClass: JOB_OBJECT_UILIMIT(0xFF),
+        };
+        // SAFETY: chaque structure est transmise avec sa propre taille et la classe
+        // d'information correspondante.
+        unsafe {
+            let job = Handle(CreateJobObjectW(None, None)?);
+            SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                size_of_val(&limits) as u32,
+            )?;
+            SetInformationJobObject(
+                job.0,
+                JobObjectBasicUIRestrictions,
+                (&raw const ui).cast(),
+                size_of_val(&ui) as u32,
+            )?;
+            Ok(job)
+        }
+    }
+
+    /// Les extrémités du tube données au processus sont fermées ici après son
+    /// lancement : sa mort devient visible comme une fin de fichier.
+    fn spawn(&self, job: &Handle, input: Handle, output: Handle) -> Result<()> {
+        let exe = crate::wide_units(self.exe.as_os_str().encode_wide().collect())?;
+        let jobs = [job.0];
+        let inherited = [input.0, output.0];
+        let capabilities = SECURITY_CAPABILITIES {
+            AppContainerSid: self.container.0,
+            ..Default::default()
+        };
+        let mut attributes = Attributes::new(3)?;
+        attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities)?;
+        attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
+        attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited)?;
+        let startup = STARTUPINFOEXW {
+            StartupInfo: STARTUPINFOW {
+                cb: size_of::<STARTUPINFOEXW>() as u32,
+                dwFlags: STARTF_USESTDHANDLES,
+                hStdInput: input.0,
+                hStdOutput: output.0,
+                ..Default::default()
+            },
+            lpAttributeList: attributes.list(),
+        };
+        // Environnement vide : rien sur l'utilisateur n'est transmis.
+        let environment = [0u16; 2];
+        let mut info = PROCESS_INFORMATION::default();
+        // SAFETY: `exe` se termine par un zéro et est passé comme programme, sans
+        // ligne de commande. Les attributs, et tout ce qu'ils désignent, vivent
+        // jusqu'à la fin de l'appel. Seuls les deux tubes sont hérités.
+        unsafe {
+            CreateProcessW(
+                PCWSTR(exe.as_ptr()),
+                Some(PWSTR::null()),
+                None,
+                None,
+                true,
+                EXTENDED_STARTUPINFO_PRESENT
+                    | CREATE_NO_WINDOW
+                    | CREATE_UNICODE_ENVIRONMENT
+                    | IDLE_PRIORITY_CLASS,
+                Some(environment.as_ptr().cast()),
+                None,
+                (&raw const startup).cast(),
+                &mut info,
+            )?;
+        }
+        drop((Handle(info.hProcess), Handle(info.hThread)));
+        Ok(())
+    }
+}
+
+/// Tube anonyme (lecture, écriture). Seule l'extrémité du processus enfant est
+/// transmissible : celle de lecture si `child_reads`, sinon celle d'écriture.
+fn pipe<R: From<Handle>, W: From<Handle>>(child_reads: bool) -> Result<(R, W)> {
+    let inherit = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        bInheritHandle: true.into(),
+        ..Default::default()
+    };
+    let (mut read, mut write) = (HANDLE::default(), HANDLE::default());
+    // SAFETY: `read` et `write` reçoivent deux identifiants dont `Handle` devient
+    // aussitôt propriétaire.
+    unsafe {
+        CreatePipe(&mut read, &mut write, Some(&inherit), 0)?;
+        let (read, write) = (Handle(read), Handle(write));
+        let parent = if child_reads { &write } else { &read };
+        SetHandleInformation(parent.0, HANDLE_FLAG_INHERIT.0, Default::default())?;
+        Ok((read.into(), write.into()))
+    }
+}
+
+impl From<Handle> for File {
+    fn from(handle: Handle) -> Self {
+        let raw = std::mem::ManuallyDrop::new(handle).0;
+        // SAFETY: `File` devient seul propriétaire, `Handle` n'étant plus détruit.
+        unsafe { File::from_raw_handle(raw.0) }
+    }
+}
+
+/// Liste d'attributs de lancement, dans un bloc de la taille voulue par Windows.
+struct Attributes<'a> {
+    memory: Vec<u64>,
+    borrowed: std::marker::PhantomData<&'a ()>,
+}
+
+impl<'a> Attributes<'a> {
+    fn new(count: u32) -> Result<Self> {
+        let mut size = 0;
+        // SAFETY: ce premier appel ne fait que renseigner la taille, et échoue
+        // toujours ; le second reçoit un bloc de cette taille.
+        unsafe {
+            let _ = InitializeProcThreadAttributeList(None, count, None, &mut size);
+            let mut a = Self {
+                memory: vec![0; size.div_ceil(8)],
+                borrowed: std::marker::PhantomData,
+            };
+            InitializeProcThreadAttributeList(Some(a.list()), count, None, &mut size)?;
+            Ok(a)
+        }
+    }
+
+    fn list(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+        LPPROC_THREAD_ATTRIBUTE_LIST(self.memory.as_mut_ptr().cast())
+    }
+
+    /// Windows garde l'adresse de `value` : l'emprunt dure autant que la liste.
+    fn set<T: ?Sized>(&mut self, attribute: u32, value: &'a T) -> Result<()> {
+        // SAFETY: la liste est initialisée, et `value` vit plus longtemps qu'elle.
+        unsafe {
+            UpdateProcThreadAttribute(
+                self.list(),
+                0,
+                attribute as usize,
+                Some((&raw const *value).cast()),
+                size_of_val(value),
+                None,
+                None,
+            )
+        }
+    }
+}
+
+impl Drop for Attributes<'_> {
+    fn drop(&mut self) {
+        // SAFETY: liste initialisée par `new`, détruite une seule fois.
+        unsafe { DeleteProcThreadAttributeList(self.list()) };
+    }
+}

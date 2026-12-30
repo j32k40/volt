@@ -6,6 +6,7 @@ pub mod calc;
 pub mod commands;
 pub mod config;
 pub mod extraction;
+pub mod files;
 pub mod fuzzy;
 pub mod hotkey;
 pub mod lang;

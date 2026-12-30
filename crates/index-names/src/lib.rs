@@ -7,6 +7,7 @@
 //! *enregistrement* ; renommer ajoute un enregistrement et abandonne l'ancien.
 #![forbid(unsafe_code)]
 
+pub mod scan;
 mod search;
 mod store;
 
@@ -22,6 +23,8 @@ const ROOT: u32 = DIR_BIT - 1;
 const MAX_ENTRIES: usize = (DIR_BIT - 2) as usize;
 /// Garde-fou contre une boucle de parents dans un index altéré.
 const MAX_DEPTH: usize = 1024;
+/// Séparateur des chemins du système. Sous Linux, `\` est permis dans un nom.
+const SEPARATOR: u8 = std::path::MAIN_SEPARATOR as u8;
 
 pub type Id = u32;
 
@@ -92,10 +95,10 @@ impl NameIndex {
         self.find_raw(parent.unwrap_or(ROOT), name)
     }
 
-    /// Cherche une entrée par son chemin complet, séparé par `\`.
+    /// Cherche une entrée par son chemin complet.
     pub fn find_path(&self, path: &[u8]) -> Option<Id> {
         let mut at = None;
-        for part in path.split(|b| *b == b'\\').filter(|p| !p.is_empty()) {
+        for part in path.split(|b| *b == SEPARATOR).filter(|p| !p.is_empty()) {
             at = Some(self.find(at, part)?);
         }
         at
@@ -159,7 +162,7 @@ impl NameIndex {
             at = self.parent_raw(at);
         }
         parts.reverse();
-        Some(parts.join(&b'\\'))
+        Some(parts.join(&SEPARATOR))
     }
 
     /// Vrai quand assez de place est perdue pour justifier `compact`.
