@@ -67,7 +67,7 @@ fn a_screen_is_found() {
 #[test]
 fn disk_changes_arrive_live() {
     use volt_core::files::Change;
-    use volt_platform_windows::drives::{self, Event};
+    use volt_platform_windows::drives::{self, Event, Watch};
 
     assert!(
         drives::local()
@@ -77,7 +77,7 @@ fn disk_changes_arrive_live() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().to_owned();
     let (tx, rx) = mpsc::channel();
-    let watcher = drives::watch(&root, move |e| {
+    let watcher = drives::watch(&root, Watch::Names, move |e| {
         if let Event::Changes(list) = e {
             list.into_iter().for_each(|c| tx.send(c).unwrap());
         }
@@ -98,11 +98,11 @@ fn disk_changes_arrive_live() {
 
 #[test]
 fn too_many_changes_are_reported_as_overflow() {
-    use volt_platform_windows::drives::{self, Event};
+    use volt_platform_windows::drives::{self, Event, Watch};
 
     let tmp = tempfile::tempdir().unwrap();
     let (tx, rx) = mpsc::channel();
-    let _watcher = drives::watch(tmp.path(), move |e| {
+    let _watcher = drives::watch(tmp.path(), Watch::Names, move |e| {
         if matches!(e, Event::Overflow) {
             let _ = tx.send(());
         }

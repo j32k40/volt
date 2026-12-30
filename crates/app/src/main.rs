@@ -4,13 +4,22 @@
 #[cfg(windows)]
 mod bar;
 #[cfg(windows)]
+mod content;
+#[cfg(windows)]
+mod names;
+#[cfg(windows)]
+mod settings;
+#[cfg(windows)]
 mod storage;
 #[cfg(windows)]
 mod worker;
 
 #[cfg(windows)]
 fn main() {
-    if let Err(e) = bar::run() {
+    // Lancé à l'ouverture de session, Volt reste discret ; lancé à la main, il
+    // montre sa barre.
+    let show = !std::env::args().any(|a| a == "--background");
+    if let Err(e) = bar::run(show) {
         volt_platform_windows::shell::show_error(&format!("Volt : {e}"));
         std::process::exit(1);
     }

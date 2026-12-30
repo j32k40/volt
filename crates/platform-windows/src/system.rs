@@ -2,19 +2,26 @@
 
 use crate::{Error, Result, wide};
 use volt_core::commands::SystemCommand;
-use windows::Win32::Foundation::{CloseHandle, ERROR_NOT_ALL_ASSIGNED, GetLastError, HANDLE, LUID};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NOT_ALL_ASSIGNED, GetLastError, HANDLE, LUID,
+};
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::Security::{
     AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
     SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
 };
-use windows::Win32::System::Power::SetSuspendState;
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS, SetSuspendState};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+};
 use windows::Win32::System::Shutdown::{
     EWX_LOGOFF, EWX_REBOOT, EWX_SHUTDOWN, EXIT_WINDOWS_FLAGS, ExitWindowsEx, LockWorkStation,
     SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_OTHER,
 };
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentThread, OpenProcessToken, SetThreadPriority,
+    THREAD_MODE_BACKGROUND_BEGIN,
+};
 use windows::core::PCWSTR;
 
 /// Nom des paramètres régionaux de l'utilisateur, comme « fr-FR ».
@@ -122,4 +129,50 @@ fn enable_shutdown_privilege() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Vrai si l'ordinateur fonctionne sur batterie.
+pub fn on_battery() -> bool {
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: `status` est valide pendant l'appel.
+    unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.ACLineStatus == 0
+}
+
+/// Passe le fil courant en arrière-plan : processeur, disque et mémoire cèdent la
+/// place à tout le reste.
+pub fn enter_background() {
+    // SAFETY: agit seulement sur le fil courant. Un échec laisse la priorité normale.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+}
+
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Active ou retire le lancement à l'ouverture de session, pour cet utilisateur.
+pub fn set_start_with_windows(enabled: bool) -> Result<()> {
+    let (key, name) = (wide(RUN_KEY)?, wide("Volt")?);
+    let (key, name) = (PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()));
+    if !enabled {
+        // SAFETY: chaînes terminées par un zéro, vivantes pendant l'appel.
+        let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name) };
+        return if status == ERROR_FILE_NOT_FOUND {
+            Ok(())
+        } else {
+            status.ok()
+        };
+    }
+    let exe = std::env::current_exe().map_err(Error::from)?;
+    // Le chemin de Volt lui-même, entre guillemets : `"` est interdit dans un nom.
+    let command = wide(&format!("\"{}\" --background", exe.display()))?;
+    // SAFETY: la taille transmise est celle de `command`, zéro final compris.
+    unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            key,
+            name,
+            REG_SZ.0,
+            Some(command.as_ptr().cast()),
+            size_of_val(&command[..]) as u32,
+        )
+    }
+    .ok()
 }

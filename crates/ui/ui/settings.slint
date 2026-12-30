@@ -1,0 +1,143 @@
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
+
+export struct SettingsTexts {
+    title: string,
+    hotkey: string,
+    hotkey-help: string,
+    theme: string,
+    language: string,
+    system: string,
+    light: string,
+    dark: string,
+    startup: string,
+    engine: string,
+    engine-help: string,
+    shortcuts: string,
+    shortcuts-help: string,
+    folders: string,
+    folders-help: string,
+    add: string,
+    remove: string,
+    save: string,
+    cancel: string,
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> help;
+    spacing: 4px;
+    alignment: start;
+    Text { text: root.label; font-size: 13px; font-weight: 600; }
+    @children
+    if root.help != "": Text { text: root.help; font-size: 12px; opacity: 0.7; wrap: word-wrap; }
+}
+
+export component Settings inherits Window {
+    in property <SettingsTexts> t;
+    in property <string> error;
+    in-out property <string> hotkey <=> hotkey-input.text;
+    in-out property <int> theme <=> theme-input.current-index;
+    in-out property <int> language <=> language-input.current-index;
+    in-out property <bool> startup <=> startup-input.checked;
+    in-out property <string> engine <=> engine-input.text;
+    in-out property <string> shortcuts <=> shortcuts-input.text;
+    in property <[string]> folders;
+
+    callback add-folder;
+    callback remove-folder(int);
+    callback saved;
+    callback cancelled;
+
+    title: "Volt – " + t.title;
+    preferred-width: 620px;
+    preferred-height: 680px;
+    min-width: 460px;
+    min-height: 400px;
+    default-font-family: "Segoe UI";
+
+    VerticalLayout {
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 18px;
+                alignment: start;
+
+                Field {
+                    label: t.hotkey;
+                    help: t.hotkey-help;
+                    hotkey-input := LineEdit { accessible-label: t.hotkey; }
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    Field {
+                        label: t.theme;
+                        theme-input := ComboBox {
+                            model: [t.system, t.light, t.dark];
+                            accessible-label: t.theme;
+                        }
+                    }
+                    Field {
+                        label: t.language;
+                        language-input := ComboBox {
+                            model: [t.system, "Français", "English"];
+                            accessible-label: t.language;
+                        }
+                    }
+                }
+                startup-input := CheckBox { text: t.startup; }
+                Field {
+                    label: t.engine;
+                    help: t.engine-help;
+                    engine-input := LineEdit { accessible-label: t.engine; }
+                }
+                Field {
+                    label: t.shortcuts;
+                    help: t.shortcuts-help;
+                    shortcuts-input := TextEdit {
+                        height: 110px;
+                        wrap: no-wrap;
+                        accessible-label: t.shortcuts;
+                    }
+                }
+                Field {
+                    label: t.folders;
+                    help: t.folders-help;
+                    for folder[i] in root.folders: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: folder;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Button {
+                            text: t.remove;
+                            accessible-label: t.remove + " " + folder;
+                            clicked => { root.remove-folder(i); }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Button { text: t.add; clicked => { root.add-folder(); } }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: root.error;
+                color: #d1432b;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            Button { text: t.cancel; clicked => { root.cancelled(); } }
+            Button { text: t.save; primary: true; clicked => { root.saved(); } }
+        }
+    }
+}

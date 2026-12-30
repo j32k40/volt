@@ -4,6 +4,7 @@
 pub mod acl;
 pub mod apps;
 pub mod com;
+pub mod dialog;
 pub mod drives;
 mod handle;
 pub mod hotkey;

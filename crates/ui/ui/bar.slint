@@ -1,5 +1,4 @@
 import { Theme } from "theme.slint";
-export { Theme }
 
 export struct ResultItem {
     title: string,
@@ -8,6 +7,7 @@ export struct ResultItem {
     tag: string,
     icon: image,
     has-icon: bool,
+    is-file: bool,
 }
 
 component ResultRow inherits Rectangle {
@@ -84,11 +84,16 @@ export component Bar inherits Window {
     in property <string> placeholder;
     // Message d'état : conflit de raccourci, échec d'ouverture.
     in property <string> notice;
+    // Rappel des touches, montré quand la ligne choisie est un fichier.
+    in property <string> hints;
     in-out property <int> current: 0;
     in-out property <string> query <=> input.text;
 
     callback edited(string);
     callback activated(int);
+    callback revealed(int);
+    callback path-copied(int);
+    callback settings-requested;
     callback dismissed;
 
     public function focus-input() {
@@ -103,7 +108,9 @@ export component Bar inherits Window {
     no-frame: true;
     always-on-top: true;
     width: 680px;
+    property <bool> show-hints: rows.length > 0 && rows[current].is-file;
     height: 56px
+        + (show-hints ? 28px : 0px)
         + (notice != "" ? 32px : 0px)
         + (rows.length > 0 ? min(rows.length, visible-rows) * row-height + 9px : 0px);
     background: Theme.surface;
@@ -129,7 +136,13 @@ export component Bar inherits Window {
             capture-key-pressed(event) => {
                 if (event.text == Key.UpArrow) { root.move(-1); return accept; }
                 if (event.text == Key.DownArrow || event.text == Key.Tab) { root.move(1); return accept; }
+                if (event.text == Key.Return && event.modifiers.control) { root.revealed(root.current); return accept; }
                 if (event.text == Key.Return) { root.activated(root.current); return accept; }
+                if ((event.text == "c" || event.text == "C") && event.modifiers.control && event.modifiers.shift) {
+                    root.path-copied(root.current);
+                    return accept;
+                }
+                if (event.text == "," && event.modifiers.control) { root.settings-requested(); return accept; }
                 if (event.text == Key.Escape) { root.dismissed(); return accept; }
                 return reject;
             }
@@ -199,6 +212,20 @@ export component Bar inherits Window {
                     root.current = i;
                     root.activated(i);
                 }
+            }
+        }
+
+        if root.show-hints: Rectangle {
+            height: 28px;
+            background: Theme.selected;
+            Text {
+                x: Theme.pad;
+                width: parent.width - 2 * Theme.pad;
+                text: root.hints;
+                color: Theme.muted;
+                font-size: 11px;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
     }

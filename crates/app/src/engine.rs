@@ -8,13 +8,23 @@ use volt_core::lang::Texts;
 use volt_core::usage::Usage;
 use volt_core::{calc, text, units, web};
 
-const MAX_RESULTS: usize = 20;
+const MAX_APPS: usize = 6;
+const MAX_FILES: usize = 10;
+const MAX_PASSAGES: usize = 6;
+/// Nombre de noms à demander à l'index : assez pour que l'usage puisse remonter un
+/// fichier souvent ouvert.
+pub const FILE_CANDIDATES: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Launch(App),
+    /// Fichier ou dossier, chemin en WTF-8.
+    Open(Vec<u8>),
+    /// Affiche dans l'Explorateur.
+    Reveal(Vec<u8>),
     OpenUrl(String),
-    Copy(String),
+    /// Texte en WTF-8, pour copier un chemin sans perte.
+    Copy(Vec<u8>),
     /// À exécuter seulement après confirmation si la commande l'exige.
     System(SystemCommand),
 }
@@ -34,15 +44,36 @@ impl Action {
         match self {
             Self::Launch(app) => Some(format!("app:{}", app.id)),
             Self::System(c) => Some(c.id().to_owned()),
-            Self::OpenUrl(_) | Self::Copy(_) => None,
+            Self::Open(path) => Some(file_id(path)),
+            Self::OpenUrl(_) | Self::Copy(_) | Self::Reveal(_) => None,
         }
     }
+}
+
+fn file_id(path: &[u8]) -> String {
+    format!("file:{}", String::from_utf8_lossy(path))
+}
+
+/// Fichier trouvé par son nom, avec le score de l'index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileHit {
+    pub path: Vec<u8>,
+    pub score: u32,
+}
+
+/// Fichier trouvé par son contenu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Passage {
+    pub path: Vec<u8>,
+    pub excerpt: String,
 }
 
 pub struct Sources<'a> {
     pub apps: &'a [App],
     pub config: &'a Config,
     pub usage: &'a Usage,
+    pub files: &'a [FileHit],
+    pub passages: &'a [Passage],
     pub texts: &'static Texts,
     pub now: u64,
 }
@@ -61,8 +92,9 @@ impl Sources<'_> {
 
         let mut ranked = self.apps_and_commands(query);
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
-        items.extend(ranked.into_iter().map(|(_, item)| item));
-        items.truncate(MAX_RESULTS - 1);
+        items.extend(ranked.into_iter().take(MAX_APPS).map(|(_, item)| item));
+        items.extend(self.files());
+        items.extend(self.passages());
 
         // Toujours en dernier : la recherche web reste accessible sans gêner.
         let fallback = web::build_url(&self.config.search_engine, query);
@@ -80,8 +112,52 @@ impl Sources<'_> {
             title: value.clone(),
             subtitle: text::display_safe(query),
             tag: self.texts.tag_copy,
-            action: Action::Copy(value),
+            action: Action::Copy(value.into_bytes()),
         })
+    }
+
+    fn files(&self) -> Vec<Item> {
+        let mut ranked: Vec<_> = self
+            .files
+            .iter()
+            // L'usage compte jusqu'à changer de catégorie de correspondance.
+            .map(|f| {
+                (
+                    f64::from(f.score)
+                        + 600.0 * self.usage.weight(&file_id(&f.path), self.now).ln_1p(),
+                    f,
+                )
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
+        ranked
+            .into_iter()
+            .take(MAX_FILES)
+            .map(|(_, f)| self.file(&f.path, None))
+            .collect()
+    }
+
+    fn passages(&self) -> Vec<Item> {
+        self.passages
+            .iter()
+            .take(MAX_PASSAGES)
+            .map(|p| self.file(&p.path, Some(&p.excerpt)))
+            .collect()
+    }
+
+    fn file(&self, path: &[u8], excerpt: Option<&str>) -> Item {
+        let text = String::from_utf8_lossy(path);
+        let (folder, name) = text.rsplit_once(['\\', '/']).unwrap_or(("", &text));
+        Item {
+            title: text::display_safe(name),
+            subtitle: excerpt.map_or_else(|| text::display_safe(folder), str::to_owned),
+            tag: if excerpt.is_some() {
+                self.texts.tag_content
+            } else {
+                self.texts.tag_file
+            },
+            action: Action::Open(path.to_vec()),
+        }
     }
 
     fn web(&self, title: &str, url: String) -> Item {
@@ -149,6 +225,20 @@ mod tests {
             ],
             config: &Config::default(),
             usage,
+            files: &[
+                FileHit {
+                    path: br"C:\a\finances.xlsx".to_vec(),
+                    score: 3900,
+                },
+                FileHit {
+                    path: br"C:\b\fiche.txt".to_vec(),
+                    score: 3800,
+                },
+            ],
+            passages: &[Passage {
+                path: br"C:\c\note.md".to_vec(),
+                excerpt: "…fin de mois…".into(),
+            }],
             texts: Lang::Fr.texts(),
             now: 1_000,
         }
@@ -180,11 +270,30 @@ mod tests {
     #[test]
     fn answers_and_shortcuts_come_first() {
         let u = Usage::default();
-        assert_eq!(run("200 + 10%", &u)[0].action, Action::Copy("220".into()));
+        assert_eq!(
+            run("200 + 10%", &u)[0].action,
+            Action::Copy(b"220".to_vec())
+        );
         assert_eq!(run("10 km en m", &u)[0].title, "10000 m");
         assert_eq!(
             run("yt chat", &u)[0].action,
             Action::OpenUrl("https://www.youtube.com/results?search_query=chat".into())
+        );
+    }
+
+    #[test]
+    fn files_then_passages_and_usage_reorders_files() {
+        let titles =
+            |u: &Usage| -> Vec<String> { run("fi", u).into_iter().map(|i| i.title).collect() };
+        let mut usage = Usage::default();
+        let all = titles(&usage);
+        assert_eq!(all[2..5], ["finances.xlsx", "fiche.txt", "note.md"]);
+        usage.record(r"file:C:\b\fiche.txt", 1_000);
+        assert_eq!(titles(&usage)[2..4], ["fiche.txt", "finances.xlsx"]);
+        let items = run("fi", &usage);
+        assert_eq!(
+            (items[2].subtitle.as_str(), items[4].subtitle.as_str()),
+            (r"C:\b", "…fin de mois…")
         );
     }
 

@@ -11,13 +11,24 @@ use windows::Win32::Foundation::{ERROR_NOTIFY_ENUM_DIR, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ACTION, FILE_ACTION_ADDED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
     FILE_ACTION_RENAMED_OLD_NAME, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
-    FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, GetLogicalDrives,
-    OPEN_EXISTING, ReadDirectoryChangesW,
+    FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE, FILE_NOTIFY_CHANGE_DIR_NAME,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, GetLogicalDrives, OPEN_EXISTING,
+    ReadDirectoryChangesW,
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects};
 use windows::core::PCWSTR;
+
+/// Ce qui déclenche un événement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Watch {
+    /// Créations, suppressions et renommages.
+    Names,
+    /// Les mêmes, plus les modifications de contenu : celles-ci donnent un
+    /// événement `Changes` éventuellement vide.
+    Contents,
+}
 
 /// 64 Ko : maximum accepté par certains systèmes de fichiers.
 const BUFFER_WORDS: usize = 16 * 1024;
@@ -61,7 +72,11 @@ fn event() -> Result<Handle> {
 
 /// Quand cette fonction réussit, tout changement ultérieur sera signalé : c'est
 /// ce qui permet de surveiller d'abord, puis de parcourir sans rien manquer.
-pub fn watch(root: &Path, mut on_event: impl FnMut(Event) + Send + 'static) -> Result<Watcher> {
+pub fn watch(
+    root: &Path,
+    what: Watch,
+    mut on_event: impl FnMut(Event) + Send + 'static,
+) -> Result<Watcher> {
     let mut name: Vec<u16> = root.as_os_str().encode_wide().collect();
     name.push(0);
     // SAFETY: `name` se termine par un zéro ; l'identifiant obtenu est fermé par
@@ -85,6 +100,14 @@ pub fn watch(root: &Path, mut on_event: impl FnMut(Event) + Send + 'static) -> R
         buffer: vec![0; BUFFER_WORDS].into_boxed_slice(),
         overlapped: Box::default(),
         renamed_from: None,
+        filter: match what {
+            Watch::Names => FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
+            Watch::Contents => {
+                FILE_NOTIFY_CHANGE_FILE_NAME
+                    | FILE_NOTIFY_CHANGE_DIR_NAME
+                    | FILE_NOTIFY_CHANGE_LAST_WRITE
+            }
+        },
     };
     reader.start()?;
     let stop_too = stop.clone();
@@ -129,6 +152,7 @@ struct Reader {
     overlapped: Box<OVERLAPPED>,
     /// Ancien nom, en attente du nouveau. Les deux peuvent arriver séparément.
     renamed_from: Option<PathBuf>,
+    filter: FILE_NOTIFY_CHANGE,
 }
 
 // SAFETY: les pointeurs contenus dans OVERLAPPED ne servent qu'au noyau ; la
@@ -149,7 +173,7 @@ impl Reader {
                 self.buffer.as_mut_ptr().cast(),
                 size_of_val(&*self.buffer) as u32,
                 true,
-                FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
+                self.filter,
                 None,
                 Some(&mut *self.overlapped),
                 None,

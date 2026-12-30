@@ -6,8 +6,11 @@ use std::path::{Path, PathBuf};
 use volt_core::config::Config;
 use volt_core::usage::Usage;
 
+#[derive(Clone)]
 pub struct Storage {
     dir: PathBuf,
+    /// Dossier de l'exécutable, où se trouve aussi `volt-extract.exe`.
+    program: PathBuf,
 }
 
 impl Storage {
@@ -15,7 +18,7 @@ impl Storage {
     /// local de l'utilisateur.
     pub fn open() -> io::Result<Self> {
         let exe = std::env::current_exe()?;
-        let beside = exe.parent().unwrap_or(Path::new("."));
+        let beside = exe.parent().unwrap_or(Path::new(".")).to_owned();
         let dir = if beside.join("portable.txt").is_file() {
             beside.join("data")
         } else {
@@ -24,7 +27,29 @@ impl Storage {
             PathBuf::from(local).join("Volt")
         };
         fs::create_dir_all(&dir)?;
-        Ok(Self { dir })
+        // Sans effet sur une clé USB en FAT, qui ne connaît pas les droits.
+        let _ = volt_platform_windows::acl::make_private(&dir);
+        Ok(Self {
+            dir,
+            program: beside,
+        })
+    }
+
+    pub fn names_index(&self) -> PathBuf {
+        self.dir.join("names.idx")
+    }
+
+    pub fn content_index(&self) -> PathBuf {
+        self.dir.join("content")
+    }
+
+    pub fn extractor(&self) -> PathBuf {
+        self.program.join("volt-extract.exe")
+    }
+
+    pub fn save_config(&self, config: &Config) -> io::Result<()> {
+        let text = config.to_toml().map_err(io::Error::other)?;
+        self.replace("settings.toml", text.as_bytes())
     }
 
     /// Un fichier illisible est conservé sous `settings.invalid.toml`.

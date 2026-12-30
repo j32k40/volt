@@ -17,8 +17,10 @@ macro_rules! texts {
 }
 
 texts! {
-    placeholder: "Applis, calculs, web…", "Apps, math, web…";
+    placeholder: "Applis, fichiers, calculs, web…", "Apps, files, math, web…";
     tag_app: "Appli", "App";
+    tag_file: "Fichier", "File";
+    tag_content: "Contenu", "Content";
     tag_copy: "Copier", "Copy";
     tag_web: "Web", "Web";
     tag_command: "Système", "System";
@@ -27,6 +29,31 @@ texts! {
     search_web: "Chercher sur le web", "Search the web";
     hotkey_taken: "Raccourci déjà utilisé par une autre appli :", "Shortcut already used by another app:";
     failed: "Échec :", "Failed:";
+    hints: "Entrée : ouvrir    Ctrl+Entrée : afficher dans l’Explorateur    Ctrl+Maj+C : copier le chemin", "Enter: open    Ctrl+Enter: show in Explorer    Ctrl+Shift+C: copy path";
+    settings: "Réglages", "Settings";
+    open_bar: "Ouvrir Volt", "Open Volt";
+    quit: "Quitter", "Quit";
+    set_hotkey: "Raccourci clavier", "Keyboard shortcut";
+    set_hotkey_help: "Exemples : Alt+Space, Ctrl+Shift+K, Win+F2", "Examples: Alt+Space, Ctrl+Shift+K, Win+F2";
+    set_hotkey_bad: "Raccourci non reconnu. Il faut Ctrl, Alt ou Win, plus une touche.", "Shortcut not recognized. Use Ctrl, Alt or Win plus one key.";
+    set_theme: "Thème", "Theme";
+    set_language: "Langue", "Language";
+    choice_system: "Comme Windows", "Same as Windows";
+    theme_light: "Clair", "Light";
+    theme_dark: "Sombre", "Dark";
+    set_startup: "Lancer Volt à l’ouverture de session", "Start Volt when I sign in";
+    set_engine: "Moteur de recherche web", "Web search engine";
+    set_engine_help: "Adresse contenant {q} à la place de la recherche", "Address with {q} in place of the search";
+    set_engine_bad: "L’adresse doit commencer par https:// et contenir {q} après le nom du site.", "The address must start with https:// and contain {q} after the site name.";
+    set_shortcuts: "Raccourcis web", "Web shortcuts";
+    set_shortcuts_help: "Un par ligne : mot-clé, nom, adresse avec {q}", "One per line: keyword, name, address with {q}";
+    set_shortcuts_bad: "Raccourci web incorrect, ligne", "Invalid web shortcut, line";
+    set_folders: "Dossiers dont le contenu est indexé", "Folders whose contents are indexed";
+    set_folders_help: "Les clés, fichiers .env, coffres de mots de passe et profils de navigateur sont exclus. Un mot de passe écrit dans un document ordinaire sera indexé.", "Keys, .env files, password vaults and browser profiles are excluded. A password written in an ordinary document will be indexed.";
+    add_folder: "Ajouter un dossier…", "Add folder…";
+    remove_folder: "Retirer", "Remove";
+    save: "Enregistrer", "Save";
+    cancel: "Annuler", "Cancel";
 }
 
 impl Lang {

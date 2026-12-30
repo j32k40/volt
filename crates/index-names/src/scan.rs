@@ -114,6 +114,7 @@ fn read_dir(dir: &Path) -> Vec<Entry> {
     };
     entries
         .flatten()
+        .filter(|e| !is_system_folder(&e.file_name()))
         .filter_map(|e| {
             // Sous Windows, ces informations viennent du listage : aucun accès de plus.
             let meta = e.metadata().ok()?;
@@ -125,51 +126,82 @@ fn read_dir(dir: &Path) -> Vec<Entry> {
         .collect()
 }
 
+/// Corbeille et points de restauration : jamais utiles, souvent interdits.
+fn is_system_folder(name: &std::ffi::OsStr) -> bool {
+    ["$RECYCLE.BIN", "System Volume Information"]
+        .iter()
+        .any(|n| name.eq_ignore_ascii_case(n))
+}
+
 /// Une jonction ou un lien est un nom à trouver, jamais un dossier à suivre : pas
 /// de boucle, pas de doublon.
 fn is_real_dir(meta: &Metadata) -> bool {
     meta.is_dir() && !meta.is_symlink()
 }
 
-/// Reporte dans l'index un changement survenu sur le disque.
-pub fn apply(index: &mut NameIndex, change: &Change) -> Result<(), IndexFull> {
-    match change {
-        Change::Added(path) => add(index, path),
-        Change::Removed(path) => {
-            if let Some(id) = index.find_path(&to_bytes(path.as_os_str())) {
-                index.remove(id);
-            }
-            Ok(())
-        }
-        Change::Renamed(from, to) => {
-            let id = index.find_path(&to_bytes(from.as_os_str()));
-            let parent = to
-                .parent()
-                .and_then(|p| index.find_path(&to_bytes(p.as_os_str())));
-            match (id, parent, to.file_name()) {
-                (Some(id), Some(parent), Some(name)) => {
-                    index.rename(id, Some(parent), &to_bytes(name))
-                }
-                // Origine inconnue : traité comme une création.
-                _ => add(index, to),
-            }
-        }
-    }
+/// Changement dont tout ce qui demande le disque a déjà été lu.
+#[derive(Debug)]
+pub enum Ready {
+    Add(Vec<(PathBuf, bool)>),
+    Remove(PathBuf),
+    Rename(PathBuf, PathBuf),
 }
 
-fn add(index: &mut NameIndex, path: &Path) -> Result<(), IndexFull> {
-    // Déjà disparu : un autre changement l'annoncera, s'il a été ajouté.
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return Ok(());
+/// Lit ce qu'il faut sur le disque, sans toucher à l'index : aucune recherche
+/// n'attend pendant ce temps.
+pub fn prepare(change: Change) -> Ready {
+    let path = match change {
+        Change::Removed(path) => return Ready::Remove(path),
+        Change::Renamed(from, to) => return Ready::Rename(from, to),
+        Change::Added(path) => path,
     };
-    let dir = is_real_dir(&meta);
-    let known = index.find_path(&to_bytes(path.as_os_str())).is_some();
-    insert_path(index, path, dir)?;
-    if dir && !known {
-        // Un dossier déplacé depuis un autre disque arrive déjà rempli.
-        scan(index, path, 1, &|| true)?;
+    // Déjà disparu : rien à ajouter.
+    let Ok(meta) = fs::symlink_metadata(&path) else {
+        return Ready::Add(Vec::new());
+    };
+    let mut found = vec![(path, is_real_dir(&meta))];
+    // Un dossier déplacé depuis un autre disque arrive déjà rempli.
+    let mut next = 0;
+    while let Some((path, dir)) = found.get(next).cloned() {
+        if dir {
+            let below = read_dir(&path);
+            found.extend(
+                below
+                    .into_iter()
+                    .map(|e| (path.join(from_bytes(&e.name)), e.dir)),
+            );
+        }
+        next += 1;
     }
-    Ok(())
+    Ready::Add(found)
+}
+
+/// Met l'index à jour, sans accès au disque. Renvoie un changement à préparer à
+/// son tour quand l'origine d'un renommage était inconnue.
+pub fn commit(index: &mut NameIndex, ready: Ready) -> Result<Option<Change>, IndexFull> {
+    let find = |index: &NameIndex, path: &Path| index.find_path(&to_bytes(path.as_os_str()));
+    match ready {
+        Ready::Add(found) => {
+            for (path, dir) in found {
+                insert_path(index, &path, dir)?;
+            }
+        }
+        Ready::Remove(path) => {
+            if let Some(id) = find(index, &path) {
+                index.remove(id);
+            }
+        }
+        Ready::Rename(from, to) => {
+            let parent = to.parent().and_then(|p| find(index, p));
+            match (find(index, &from), parent, to.file_name()) {
+                (Some(id), Some(parent), Some(name)) => {
+                    index.rename(id, Some(parent), &to_bytes(name))?;
+                }
+                _ => return Ok(Some(Change::Added(to))),
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn insert_path(index: &mut NameIndex, path: &Path, dir: bool) -> Result<Id, IndexFull> {
@@ -213,6 +245,13 @@ pub fn from_bytes(name: &[u8]) -> std::ffi::OsString {
 mod tests {
     use super::*;
 
+    fn apply(index: &mut NameIndex, change: Change) {
+        let mut next = Some(change);
+        while let Some(change) = next {
+            next = commit(index, prepare(change)).unwrap();
+        }
+    }
+
     fn count(index: &NameIndex, q: &str) -> usize {
         index.search(q, 10_000, &|| false).unwrap().len()
     }
@@ -244,6 +283,20 @@ mod tests {
     }
 
     #[test]
+    fn system_folders_are_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["$Recycle.Bin", "System Volume Information", "Recettes"] {
+            fs::create_dir(tmp.path().join(name)).unwrap();
+        }
+        let mut index = NameIndex::new();
+        scan(&mut index, tmp.path(), 2, &|| true).unwrap();
+        assert_eq!(
+            (count(&index, "rec"), count(&index, "system volume")),
+            (1, 0)
+        );
+    }
+
+    #[test]
     fn stops_on_request() {
         let (tmp, _) = tree();
         assert_eq!(
@@ -267,26 +320,31 @@ mod tests {
         let (tmp, mut index) = tree();
         let at = |p: &str| tmp.path().join(p);
         fs::write(at("dossier1/neuf.md"), "").unwrap();
-        apply(&mut index, &Change::Added(at("dossier1/neuf.md"))).unwrap();
+        apply(&mut index, Change::Added(at("dossier1/neuf.md")));
         assert_eq!(count(&index, "neuf"), 1);
 
         fs::rename(at("dossier1"), at("archive")).unwrap();
-        apply(&mut index, &Change::Renamed(at("dossier1"), at("archive"))).unwrap();
+        apply(&mut index, Change::Renamed(at("dossier1"), at("archive")));
         let hit = index.search("neuf", 1, &|| false).unwrap()[0];
         assert_eq!(
             from_bytes(&index.path(hit.id).unwrap()),
             at("archive/neuf.md").strip_prefix("/").unwrap().as_os_str()
         );
 
-        apply(&mut index, &Change::Removed(at("archive"))).unwrap();
+        apply(&mut index, Change::Removed(at("archive")));
         assert_eq!((count(&index, "neuf"), count(&index, "fiche")), (0, 580));
 
         // Un dossier plein apparaît d'un coup.
-        apply(&mut index, &Change::Added(at("archive"))).unwrap();
+        apply(&mut index, Change::Added(at("archive")));
         assert_eq!((count(&index, "neuf"), count(&index, "fiche")), (1, 600));
 
+        // Renommage dont l'origine n'est pas connue.
+        fs::rename(at("archive"), at("retour")).unwrap();
+        apply(&mut index, Change::Renamed(at("jamais-vu"), at("retour")));
+        assert_eq!(count(&index, "retour"), 1);
+
         // Créé puis supprimé avant d'être traité.
-        apply(&mut index, &Change::Added(at("fantome"))).unwrap();
+        apply(&mut index, Change::Added(at("fantome")));
         assert_eq!(count(&index, "fantome"), 0);
     }
 }

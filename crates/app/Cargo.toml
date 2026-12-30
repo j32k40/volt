@@ -12,6 +12,8 @@ volt-core = { path = "../core" }
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6.2"
 toml = "1.2.3"
+volt-index-content = { path = "../index-content" }
+volt-index-names = { path = "../index-names" }
 volt-platform-windows = { path = "../platform-windows" }
 volt-ui = { path = "../ui" }
 

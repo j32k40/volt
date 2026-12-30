@@ -1,0 +1,19 @@
+export component Tray inherits SystemTrayIcon {
+    in property <string> open-text;
+    in property <string> settings-text;
+    in property <string> quit-text;
+    callback open;
+    callback settings;
+    callback quit;
+
+    icon: @image-url("volt.png");
+    tooltip: "Volt";
+    clicked => { root.open(); }
+
+    Menu {
+        MenuItem { title: root.open-text; activated => { root.open(); } }
+        MenuItem { title: root.settings-text; activated => { root.settings(); } }
+        MenuSeparator {}
+        MenuItem { title: root.quit-text; activated => { root.quit(); } }
+    }
+}

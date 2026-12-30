@@ -1,0 +1,153 @@
+//! Fenêtre de réglages : remplissage, vérification et enregistrement.
+
+use std::rc::Rc;
+use volt_core::config::{Config, Language, Theme};
+use volt_core::hotkey::Hotkey;
+use volt_core::lang::Texts;
+use volt_core::web::{WebShortcut, is_valid_template};
+use volt_platform_windows::dialog;
+use volt_ui::slint::{ComponentHandle, Model, PlatformError, SharedString, VecModel};
+use volt_ui::{Settings, SettingsTexts};
+
+const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
+const LANGUAGES: [Language; 3] = [Language::System, Language::Fr, Language::En];
+
+/// `save` reçoit des réglages déjà vérifiés, et peut renvoyer un message d'erreur.
+pub fn open(
+    config: &Config,
+    t: &'static Texts,
+    save: impl Fn(Config) -> Result<(), String> + 'static,
+) -> Result<Settings, PlatformError> {
+    let ui = Settings::new()?;
+    ui.set_t(texts(t));
+    ui.set_hotkey(config.hotkey.as_str().into());
+    ui.set_theme(position(&THEMES, &config.theme));
+    ui.set_language(position(&LANGUAGES, &config.language));
+    ui.set_startup(config.start_with_windows);
+    ui.set_engine(config.search_engine.as_str().into());
+    let lines: Vec<String> = config
+        .web_shortcuts
+        .iter()
+        .map(|s| format!("{}, {}, {}", s.keyword, s.name, s.url))
+        .collect();
+    ui.set_shortcuts(lines.join("\n").into());
+    let folders: Rc<VecModel<SharedString>> = Rc::new(
+        config
+            .content_folders
+            .iter()
+            .map(SharedString::from)
+            .collect::<Vec<_>>()
+            .into(),
+    );
+    ui.set_folders(folders.clone().into());
+
+    let list = folders.clone();
+    let weak = ui.as_weak();
+    ui.on_add_folder(move || match dialog::pick_folder() {
+        Ok(Some(folder)) if list.iter().all(|f| f != folder.as_str()) => list.push(folder.into()),
+        Ok(_) => {}
+        Err(e) => {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_error(e.message().into());
+            }
+        }
+    });
+    let list = folders.clone();
+    ui.on_remove_folder(move |row| {
+        if let Ok(row) = usize::try_from(row)
+            && row < list.row_count()
+        {
+            list.remove(row);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_cancelled(move || {
+        if let Some(ui) = weak.upgrade() {
+            let _ = ui.hide();
+        }
+    });
+    let weak = ui.as_weak();
+    let base = config.clone();
+    ui.on_saved(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        match read(&ui, &base, t).and_then(&save) {
+            Ok(()) => {
+                let _ = ui.hide();
+            }
+            Err(why) => ui.set_error(why.into()),
+        }
+    });
+    ui.show()?;
+    Ok(ui)
+}
+
+fn position<T: PartialEq>(all: &[T], value: &T) -> i32 {
+    all.iter().position(|v| v == value).map_or(0, |i| i as i32)
+}
+
+fn choice<T: Copy>(all: &[T], index: i32) -> T {
+    all[usize::try_from(index).unwrap_or(0).min(all.len() - 1)]
+}
+
+fn read(ui: &Settings, base: &Config, t: &Texts) -> Result<Config, String> {
+    let hotkey = Hotkey::parse(&ui.get_hotkey()).ok_or(t.set_hotkey_bad)?;
+    let engine = ui.get_engine().trim().to_owned();
+    if !is_valid_template(&engine) {
+        return Err(t.set_engine_bad.into());
+    }
+    Ok(Config {
+        hotkey: hotkey.to_string(),
+        theme: choice(&THEMES, ui.get_theme()),
+        language: choice(&LANGUAGES, ui.get_language()),
+        start_with_windows: ui.get_startup(),
+        search_engine: engine,
+        web_shortcuts: shortcuts(&ui.get_shortcuts(), t)?,
+        content_folders: ui.get_folders().iter().map(String::from).collect(),
+        ..base.clone()
+    })
+}
+
+fn shortcuts(text: &str, t: &Texts) -> Result<Vec<WebShortcut>, String> {
+    let mut out: Vec<WebShortcut> = Vec::new();
+    for (n, line) in text
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+    {
+        // L'adresse peut contenir des virgules : seules les deux premières séparent.
+        let mut parts = line.splitn(3, ',').map(str::trim);
+        let shortcut = match (parts.next(), parts.next(), parts.next()) {
+            (Some(k), Some(name), Some(url)) => WebShortcut::new(k, name, url),
+            _ => WebShortcut::new("", "", ""),
+        };
+        if !shortcut.is_valid() || out.iter().any(|s| s.keyword == shortcut.keyword) {
+            return Err(format!("{} {}", t.set_shortcuts_bad, n + 1));
+        }
+        out.push(shortcut);
+    }
+    Ok(out)
+}
+
+fn texts(t: &Texts) -> SettingsTexts {
+    SettingsTexts {
+        title: t.settings.into(),
+        hotkey: t.set_hotkey.into(),
+        hotkey_help: t.set_hotkey_help.into(),
+        theme: t.set_theme.into(),
+        language: t.set_language.into(),
+        system: t.choice_system.into(),
+        light: t.theme_light.into(),
+        dark: t.theme_dark.into(),
+        startup: t.set_startup.into(),
+        engine: t.set_engine.into(),
+        engine_help: t.set_engine_help.into(),
+        shortcuts: t.set_shortcuts.into(),
+        shortcuts_help: t.set_shortcuts_help.into(),
+        folders: t.set_folders.into(),
+        folders_help: t.set_folders_help.into(),
+        add: t.add_folder.into(),
+        remove: t.remove_folder.into(),
+        save: t.save.into(),
+        cancel: t.cancel.into(),
+    }
+}
