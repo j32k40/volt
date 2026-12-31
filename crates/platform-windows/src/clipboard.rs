@@ -27,7 +27,7 @@ const KEEP_OUT: &[&str] = &[
 /// Contient un zéro si l'appli refuse que Windows lui-même retienne ce contenu.
 const MAY_KEEP: &str = "CanIncludeInClipboardHistory";
 
-/// Programmes dont rien n'est retenu, même sans marque.
+/// Début du nom des programmes dont rien n'est retenu, même sans marque.
 const VAULTS: &[&str] = &[
     "1password",
     "authy",
@@ -39,7 +39,6 @@ const VAULTS: &[&str] = &[
     "keeper",
     "lastpass",
     "nordpass",
-    "passwordsafe",
     "proton pass",
     "protonpass",
     "pwsafe",
@@ -187,7 +186,7 @@ fn read(window: HWND, max: usize, keep_out: &[u32], may_keep: u32) -> Option<Str
     if has(may_keep) && open.units(may_keep, 64)?.iter().all(|u| *u == 0) {
         return None;
     }
-    if owner().is_some_and(|name| VAULTS.iter().any(|v| name.contains(v))) {
+    if owner().is_some_and(|name| VAULTS.iter().any(|v| name.starts_with(v))) {
         return None;
     }
     let units = open.units(u32::from(CF_UNICODETEXT.0), max)?;
@@ -195,7 +194,7 @@ fn read(window: HWND, max: usize, keep_out: &[u32], may_keep: u32) -> Option<Str
     Some(String::from_utf16_lossy(&units[..end]))
 }
 
-/// Chemin en minuscules du programme qui a rempli le presse-papiers, s'il est connu.
+/// Nom de fichier, en minuscules, du programme qui a rempli le presse-papiers, s'il est connu.
 fn owner() -> Option<String> {
     let mut pid = 0;
     let mut path = [0u16; 1024];
@@ -208,5 +207,6 @@ fn owner() -> Option<String> {
         let name = PWSTR(path.as_mut_ptr());
         QueryFullProcessImageNameW(process.0, PROCESS_NAME_WIN32, name, &mut len).ok()?;
     }
-    Some(String::from_utf16_lossy(&path[..len as usize]).to_lowercase())
+    let path = String::from_utf16_lossy(&path[..len as usize]).to_lowercase();
+    path.rsplit('\\').next().map(str::to_owned)
 }

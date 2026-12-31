@@ -118,20 +118,41 @@ impl Storage {
         self.replace(HISTORY, &protect::protect(&bytes)?)
     }
 
+    /// Une écriture interrompue a pu laisser une copie à côté.
     pub fn delete_history(&self) -> io::Result<()> {
-        match fs::remove_file(self.dir.join(HISTORY)) {
+        let remove = |path| match fs::remove_file(path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
-        }
+        };
+        let copy = remove(self.temporary(HISTORY));
+        remove(self.dir.join(HISTORY)).and(copy)
+    }
+
+    /// Vrai si le fichier de réglages dit clairement de ne pas garder d'historique. Un
+    /// fichier absent ou abîmé ne dit rien.
+    pub fn refuses_history(&self) -> bool {
+        fs::read_to_string(self.dir.join("settings.toml"))
+            .ok()
+            .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
+            .is_some_and(|t| t.get("clipboard_history") == Some(&false.into()))
+    }
+
+    fn temporary(&self, name: &str) -> PathBuf {
+        self.dir.join(format!("{name}.tmp"))
     }
 
     /// Écrit à côté puis remplace : une coupure ne laisse jamais un fichier tronqué.
     fn replace(&self, name: &str, content: &[u8]) -> io::Result<()> {
-        let temp = self.dir.join(format!("{name}.tmp"));
-        let mut file = fs::File::create(&temp)?;
-        file.write_all(content)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(temp, self.dir.join(name))
+        let temp = self.temporary(name);
+        let write = || {
+            let mut file = fs::File::create(&temp)?;
+            file.write_all(content)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp, self.dir.join(name))
+        };
+        write().inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
     }
 }

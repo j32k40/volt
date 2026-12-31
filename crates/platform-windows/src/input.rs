@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_RETURN, VK_SHIFT, VK_V,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LWIN,
+    VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -45,6 +46,18 @@ pub(crate) fn chord(keys: &[VIRTUAL_KEY]) -> Vec<INPUT> {
     down.chain(up).collect()
 }
 
+/// Vrai si une touche qui change le sens des autres est tenue.
+fn modifier_is_held() -> bool {
+    [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+        .into_iter()
+        .any(is_down)
+}
+
+pub(crate) fn is_down(vk: VIRTUAL_KEY) -> bool {
+    // SAFETY: appel sans pointeur.
+    unsafe { GetAsyncKeyState(i32::from(vk.0)) < 0 }
+}
+
 /// Efface `erase` caractères avant le curseur, puis saisit `text`.
 ///
 /// Un saut de ligne devient Maj+Entrée : dans une messagerie, Entrée enverrait le message
@@ -69,24 +82,17 @@ pub fn replace(erase: usize, text: &str) -> Result<()> {
 }
 
 /// Colle le presse-papiers dans l'appli qui reprend le premier plan après la barre. Sans
-/// effet si aucune ne le reprend : le texte reste dans le presse-papiers.
+/// effet si aucune ne le reprend, ou si une touche comme Maj reste tenue : le texte est
+/// dans le presse-papiers.
 pub fn paste() -> Result<()> {
-    if wait_for_another_app() {
-        send(&chord(&[VK_CONTROL, VK_V]))?;
-    }
-    Ok(())
-}
-
-/// Vrai dès qu'une fenêtre d'une autre appli est au premier plan.
-pub fn wait_for_another_app() -> bool {
     let start = Instant::now();
-    while !another_app_is_in_front() {
+    while !another_app_is_in_front() || modifier_is_held() {
         if start.elapsed() > FOCUS {
-            return false;
+            return Ok(());
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    true
+    send(&chord(&[VK_CONTROL, VK_V]))
 }
 
 pub(crate) fn another_app_is_in_front() -> bool {

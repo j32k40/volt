@@ -15,6 +15,9 @@ pub struct Entry {
     pub text: String,
     /// Heure de la dernière copie, en secondes depuis 1970.
     pub at: u64,
+    /// Texte sans majuscules ni accents, pour chercher sans le recalculer.
+    #[serde(skip)]
+    folded: String,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +37,7 @@ impl History {
         self.entries.push_front(Entry {
             text: text.to_owned(),
             at: now,
+            folded: crate::text::fold(text),
         });
         self.trim(now);
         true
@@ -63,12 +67,8 @@ impl History {
     pub fn search<'a>(&'a self, query: &str) -> impl Iterator<Item = &'a Entry> {
         let query = crate::text::fold(query);
         self.entries.iter().filter(move |e| {
-            let mut words = query.split_whitespace().peekable();
-            // Sans filtre, inutile de replier chaque texte.
-            words.peek().is_none() || {
-                let text = crate::text::fold(&e.text);
-                words.all(|w| text.contains(w))
-            }
+            let mut words = query.split_whitespace();
+            words.all(|w| e.folded.contains(w))
         })
     }
 
@@ -78,7 +78,11 @@ impl History {
 
     /// `None` si le fichier a été abîmé.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        toml::from_str(std::str::from_utf8(bytes).ok()?).ok()
+        let mut history: Self = toml::from_str(std::str::from_utf8(bytes).ok()?).ok()?;
+        for entry in &mut history.entries {
+            entry.folded = crate::text::fold(&entry.text);
+        }
+        Some(history)
     }
 }
 

@@ -181,7 +181,11 @@ pub fn start(
         .name("volt-worker".into())
         .spawn(move || {
             worker.refresh_apps();
-            worker.follow_clipboard();
+            if worker.config.clipboard_history {
+                worker.follow_clipboard();
+            } else if worker.storage.refuses_history() {
+                worker.report(worker.storage.delete_history());
+            }
             worker.follow_typing();
             for request in rx {
                 worker.serve(request);
@@ -238,7 +242,10 @@ struct Search {
 impl Worker {
     fn serve(&mut self, request: Request) {
         match request {
-            Request::Opened => self.refresh_apps(),
+            Request::Opened => {
+                self.refresh_apps();
+                self.forget_old();
+            }
             Request::Search(n, text) if self.latest.is(n) => self.search(n, text),
             Request::Search(..) => {}
             Request::Run(Action::ClearHistory) => {
@@ -270,13 +277,16 @@ impl Worker {
             }
             Request::Copied(text) => {
                 if self.history.as_mut().is_some_and(|h| h.add(&text, now())) {
-                    self.save_history();
+                    // Un échec ne perd que l'enregistrement. Le signaler ouvrirait la
+                    // barre à chaque copie.
+                    let _ = self.save_history();
                 }
             }
             Request::Forget(text) => {
                 if let Some(history) = &mut self.history {
                     history.forget(&text);
-                    self.save_history();
+                    // Sinon, ce texte reviendrait au prochain lancement.
+                    self.report(self.save_history());
                     self.refine();
                 }
             }
@@ -329,13 +339,15 @@ impl Worker {
     /// l'historique.
     fn follow_clipboard(&mut self) {
         if !self.config.clipboard_history {
-            self.clipboard = None;
+            // Sur un autre fil : une appli bloquée peut retenir le presse-papiers.
+            if let Some(watcher) = self.clipboard.take() {
+                std::thread::spawn(move || drop(watcher));
+            }
             self.history = None;
             self.report(self.storage.delete_history());
         } else if self.clipboard.is_none() {
-            let mut history = self.storage.history();
-            history.trim(now());
-            self.history = Some(history);
+            self.history = Some(self.storage.history());
+            self.forget_old();
             let requests = self.requests.clone();
             let copied = move |text| drop(requests.send(Request::Copied(text)));
             match clipboard::Watcher::start(MAX_TEXT, copied) {
@@ -357,11 +369,15 @@ impl Worker {
         }
     }
 
-    /// Un échec ne perd que l'enregistrement : l'historique reste en mémoire. Le signaler
-    /// ouvrirait la barre à chaque copie.
-    fn save_history(&self) {
-        if let Some(history) = &self.history {
-            let _ = self.storage.save_history(history);
+    fn save_history(&self) -> std::io::Result<()> {
+        self.history
+            .as_ref()
+            .map_or(Ok(()), |history| self.storage.save_history(history))
+    }
+
+    fn forget_old(&mut self) {
+        if self.history.as_mut().is_some_and(|h| h.trim(now())) {
+            let _ = self.save_history();
         }
     }
 

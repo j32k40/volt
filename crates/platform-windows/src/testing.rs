@@ -27,15 +27,17 @@ use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, Ope
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_CONTROL, VK_F1, VK_LWIN, VK_MENU,
-    VK_SHIFT, VK_SPACE,
+    INPUT, INPUT_0, INPUT_MOUSE, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MOUSEINPUT, VIRTUAL_KEY, VK_F1, VK_LWIN, VK_MENU, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+    FindWindowW, GetForegroundWindow, GetWindowRect, GetWindowTextW, SetCursorPos,
 };
 use windows::core::{PCWSTR, PWSTR};
 
-pub use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN};
+pub use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_1, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_UP,
+};
 
 pub fn press(vk: VIRTUAL_KEY) -> Result<()> {
     send(&chord(&[vk]))
@@ -76,6 +78,27 @@ pub fn press_letters(text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Clic gauche à cette position de l'écran.
+pub fn click(x: i32, y: i32) -> Result<()> {
+    let button = |flags| INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    };
+    // SAFETY: appel sans pointeur.
+    unsafe { SetCursorPos(x, y)? };
+    send(&[button(MOUSEEVENTF_LEFTDOWN), button(MOUSEEVENTF_LEFTUP)])
+}
+
+/// Presse des touches tenues en même temps, comme Maj et une lettre.
+pub fn press_together(keys: &[VIRTUAL_KEY]) -> Result<()> {
+    send(&chord(keys))
+}
+
 /// Saisit du texte Unicode, accents compris.
 pub fn type_text(text: &str) -> Result<()> {
     let inputs: Vec<INPUT> = text
@@ -96,7 +119,15 @@ pub fn clipboard_text() -> String {
     // pendant la copie, et contient une chaîne terminée par un zéro
     // (CF_UNICODETEXT).
     unsafe {
-        if OpenClipboard(None).is_err() {
+        // Une autre appli, dont Volt, peut le tenir un court instant.
+        let opened = (0..50).any(|_| {
+            let open = OpenClipboard(None).is_ok();
+            if !open {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            open
+        });
+        if !opened {
             return String::new();
         }
         let mut text = String::new();
@@ -120,6 +151,11 @@ pub fn find_window(title: &str) -> Option<Window> {
     Some(Window::from_raw(hwnd.0 as isize))
 }
 
+pub fn foreground() -> Window {
+    // SAFETY: appel sans précondition.
+    Window::from_raw(unsafe { GetForegroundWindow() }.0 as isize)
+}
+
 pub fn foreground_title() -> String {
     let mut text = [0u16; 256];
     // SAFETY: le tampon et sa longueur sont transmis ensemble ; la valeur
@@ -135,7 +171,7 @@ pub struct Capture {
 }
 
 impl Window {
-    fn rect(self) -> Result<RECT> {
+    pub fn rect(self) -> Result<RECT> {
         let mut r = RECT::default();
         // SAFETY: `r` est valide pendant l'appel, l'identifiant est vérifié par Windows.
         unsafe { GetWindowRect(HWND(self.raw() as *mut _), &mut r)? };

@@ -159,6 +159,8 @@ export component Bar inherits Window {
                     root.path-copied(root.current);
                     return accept;
                 }
+                // Maintenue, elle effacerait les textes l'un après l'autre.
+                if (event.text == Key.Delete && event.modifiers.control && event.repeat) { return accept; }
                 if (event.text == Key.Delete && event.modifiers.control) { root.forgotten(root.current); return accept; }
                 if ((event.text == "k" || event.text == "K") && event.modifiers.control) { root.settings-requested(); return accept; }
                 if (event.text == Key.Escape) { root.dismissed(); return accept; }

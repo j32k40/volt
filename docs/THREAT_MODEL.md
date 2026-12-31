@@ -172,12 +172,14 @@ Risque : retenir un mot de passe, ou exposer ce que l'utilisateur a copié.
 - Rien n'est retenu si l'appli qui copie le demande (marques
   `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`,
   `CanIncludeInClipboardHistory`), ou si c'est un gestionnaire de mots de passe connu.
-- Un texte qui ressemble à un secret n'est jamais retenu : mot mélangeant les genres de
-  caractères, jeton d'accès, clé privée, code à usage unique, carte bancaire, « mot de
-  passe : … ». Les règles sont volontairement larges.
-- Limite acceptée : un mot de passe fait d'un mot ordinaire, copié depuis une page web ou un
-  gestionnaire inconnu, ne se distingue pas d'un autre texte. Il se retire par Ctrl+Suppr.
+- Un texte qui ressemble à un secret est écarté : mot seul mêlant lettres et chiffres,
+  jeton d'accès, clé privée, code à usage unique, carte bancaire, « mot de passe : … ».
+  Les règles sont volontairement larges, mais ne peuvent pas tout reconnaître.
+- Limite acceptée : un mot de passe fait seulement de mots ordinaires, ou noyé dans un
+  long texte sans rien qui l'annonce, ne se distingue pas du reste. Il se retire par
+  Ctrl+Suppr, et un échec de l'effacement est signalé.
 - Textes seulement : 200 au plus, 30 jours au plus.
+- Des réglages abîmés n'effacent pas l'historique : seul un refus clairement écrit le fait.
 - Fichier chiffré par Windows pour ce compte (DPAPI), dans le dossier réservé à
   l'utilisateur. Un programme déjà actif sous ce compte peut le déchiffrer, comme il peut
   lire le presse-papiers lui-même (T3).
@@ -189,10 +191,13 @@ Risque : devenir un enregistreur de frappe, ou écrire au mauvais endroit.
 - Sans raccourci défini, Volt ne reçoit aucune touche des autres applis.
 - Sinon, il en reçoit une copie, qu'il ne peut ni retarder ni retenir. Seul le mot en cours
   est gardé, 32 caractères au plus, en mémoire : jamais enregistré ni affiché.
-- Rien n'est suivi dans les champs de mot de passe de Windows. Ceux des pages web ne sont pas
-  reconnaissables : le mot en cours y est suivi comme ailleurs, puis oublié.
-- Windows ne donne à Volt aucune touche tapée dans une appli élevée, ni sur l'écran de
-  verrouillage.
+- Rien n'est suivi dans les champs de mot de passe classiques de Windows. Ceux des pages
+  web et des applis récentes ne sont pas reconnaissables : le mot en cours y est suivi comme
+  ailleurs, puis oublié.
+- Volt ne peut rien écrire dans une appli élevée : Windows l'en empêche.
+- Un remplacement attend que Maj, Ctrl et Alt soient relâchées, et tient compte de ce qui
+  est tapé entre-temps. Une touche pressée au moment exact de l'écriture peut encore se
+  placer avant le texte.
 - Seuls les textes écrits par l'utilisateur dans ses réglages sont saisis. Un saut de ligne
   devient Maj+Entrée, pour ne pas envoyer un message à moitié écrit.
 - Ces textes sont dans le fichier de réglages, non chiffrés : l'utilisateur en est prévenu.

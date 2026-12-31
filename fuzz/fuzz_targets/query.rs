@@ -28,6 +28,13 @@ fuzz_target!(|data: &str| {
     }
     if let Some(shortcut) = TextShortcut::from_line(data) {
         assert_eq!(TextShortcut::from_line(&shortcut.to_line()).as_ref(), Some(&shortcut));
+        let mut expander = Expander::new(vec![shortcut.clone()]);
+        for c in data.chars() {
+            expander.press(Typed::Char(c));
+        }
+        if let Some(found) = expander.take() {
+            assert!(found.erase <= data.chars().count());
+        }
         let mut expander = Expander::new(vec![shortcut]);
         let mut typed = 0;
         for c in data.chars() {

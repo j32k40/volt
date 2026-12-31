@@ -528,6 +528,7 @@ mod tests {
             };
             let source = Sources {
                 apps: &[app("Paint"), app("Notepad")],
+                history: None,
                 config: &Config::default(),
                 usage: &Usage::default(),
                 files: &[FileHit {

@@ -5,14 +5,15 @@
 //! gardé, en mémoire.
 
 use crate::Result;
-use crate::input::{another_app_is_in_front, replace};
+use crate::input::{another_app_is_in_front, is_down, replace};
 use crate::message::MessageWindow;
-use volt_core::snippets::{Expander, TextShortcut, Typed};
+use volt_core::snippets::{Expander, TextShortcut, Typed, accented};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, GetKeyboardLayout, ToUnicodeEx, VIRTUAL_KEY, VK_BACK,
-    VK_CAPITAL, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_NUMLOCK, VK_PACKET,
-    VK_RBUTTON, VK_RWIN, VK_SCROLL, VK_SHIFT,
+    VK_CAPITAL, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_NUMLOCK, VK_NUMPAD0,
+    VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5, VK_NUMPAD6, VK_NUMPAD7, VK_NUMPAD8,
+    VK_NUMPAD9, VK_PACKET, VK_RBUTTON, VK_RWIN, VK_SCROLL, VK_SHIFT,
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RAWKEYBOARD, RID_INPUT,
@@ -20,7 +21,8 @@ use windows::Win32::UI::Input::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ES_PASSWORD, GUITHREADINFO, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo,
-    GetWindowLongW, GetWindowThreadProcessId, RI_KEY_BREAK, WM_INPUT,
+    GetWindowLongW, GetWindowThreadProcessId, MSG, PM_NOREMOVE, PeekMessageW, RI_KEY_BREAK,
+    RI_KEY_E0, WM_INPUT,
 };
 
 /// Suivi actif jusqu'à la destruction de cette valeur. Un seul par processus : détruire
@@ -38,6 +40,7 @@ impl Watcher {
                     && let Some(key) = read(HRAWINPUT(data.0 as *mut _))
                 {
                     keyboard.receive(key);
+                    keyboard.replace(window);
                 }
             })
         })?;
@@ -109,6 +112,8 @@ struct Keyboard {
     ctrl: bool,
     alt: bool,
     win: bool,
+    /// Accent tapé, qui attend sa lettre.
+    accent: Option<char>,
     /// Champ qui a reçu la dernière touche.
     focus: isize,
 }
@@ -121,12 +126,13 @@ impl Keyboard {
             ctrl: false,
             alt: false,
             win: false,
+            accent: None,
             focus: 0,
         }
     }
 
     fn receive(&mut self, key: RAWKEYBOARD) {
-        let vk = VIRTUAL_KEY(key.VKey);
+        let vk = numeric_pad(key);
         let down = u32::from(key.Flags) & RI_KEY_BREAK == 0;
         let modifier = match vk {
             VK_SHIFT => Some(&mut self.shift),
@@ -143,9 +149,13 @@ impl Keyboard {
             return;
         }
         let (focus, password) = focused_field();
-        if focus != self.focus || clicked() {
+        // Toujours consulté, même si le champ a changé : la touche suivante verrait sinon ce
+        // clic, et couperait le mot en deux.
+        let clicked = clicked();
+        if focus != self.focus || clicked {
             self.focus = focus;
-            self.expander.typed(Typed::Elsewhere);
+            self.accent = None;
+            self.expander.press(Typed::Elsewhere);
             // Une touche relâchée pendant que l'écran était verrouillé n'est pas signalée.
             self.shift &= is_down(VK_SHIFT);
             self.ctrl &= is_down(VK_CONTROL);
@@ -153,25 +163,44 @@ impl Keyboard {
             self.win &= is_down(VK_LWIN) || is_down(VK_RWIN);
         }
         if password || !another_app_is_in_front() {
-            self.expander.typed(Typed::Elsewhere);
+            self.accent = None;
+            self.expander.press(Typed::Elsewhere);
             return;
         }
-        let typed = self.translate(vk, key.MakeCode);
-        if let Some(found) = self.expander.typed(typed) {
+        if let Some(typed) = self.translate(vk, key.MakeCode) {
+            self.expander.press(typed);
+        }
+    }
+
+    /// Écrit le texte attendu, s'il y en a un, quand plus aucune touche n'est tenue ni en
+    /// attente. Le relâchement de la dernière ramène ici.
+    fn replace(&mut self, window: HWND) {
+        // Avec Ctrl, Retour arrière effacerait tout un mot. L'état suivi ici est à jour dès
+        // le relâchement, contrairement à celui que donne Windows.
+        let held = self.shift || self.ctrl || self.alt || self.win;
+        if !self.expander.is_waiting() || held || more_keys(window) {
+            return;
+        }
+        let same_field = focused_field().0 == self.focus && another_app_is_in_front();
+        if let Some(found) = self.expander.take().filter(|_| same_field) {
             // Échoue dans une appli élevée : l'abréviation reste telle quelle.
             let _ = replace(found.erase, &found.text);
         }
     }
 
-    fn translate(&self, vk: VIRTUAL_KEY, scan: u16) -> Typed {
+    /// `None` pour un accent dont la lettre est encore à venir.
+    fn translate(&mut self, vk: VIRTUAL_KEY, scan: u16) -> Option<Typed> {
+        let accent = self.accent.take();
         // AltGr est vu comme Ctrl+Alt. L'un sans l'autre est une commande.
         if self.win || self.ctrl != self.alt {
-            return Typed::Elsewhere;
+            return Some(Typed::Elsewhere);
         }
         match vk {
-            VK_BACK => return Typed::Backspace,
+            // Efface l'accent en attente : on ne sait plus ce que contient le champ.
+            VK_BACK if accent.is_some() => return Some(Typed::Unknown),
+            VK_BACK => return Some(Typed::Backspace),
             // Texte envoyé par un programme, dont Volt lui-même.
-            VK_PACKET => return Typed::Elsewhere,
+            VK_PACKET => return Some(Typed::Elsewhere),
             _ => {}
         }
         let mut state = [0u8; 256];
@@ -192,21 +221,54 @@ impl Keyboard {
             let (vk, scan) = (u32::from(vk.0), u32::from(scan));
             ToUnicodeEx(vk, scan, &state, &mut text, PEEK, Some(layout))
         };
-        match len {
-            0 => Typed::Elsewhere,
-            1 => match char::from_u32(u32::from(text[0])) {
-                // Entrée, Tab, Échap : le curseur est ailleurs.
-                Some(c) if !c.is_control() => Typed::Char(c),
-                _ => Typed::Elsewhere,
-            },
+        let c = char::from_u32(u32::from(text[0])).filter(|c| !c.is_control());
+        let typed = match (len, c, accent) {
+            (..0, Some(c), None) => {
+                self.accent = Some(c);
+                return None;
+            }
+            // Accent suivi d'une espace : le signe seul.
+            (1, Some(' '), Some(accent)) => Typed::Char(accent),
+            (1, Some(c), Some(accent)) => accented(accent, c).map_or(Typed::Unknown, Typed::Char),
+            (1, Some(c), None) => Typed::Char(c),
+            // Entrée, Tab, Échap, flèches : le curseur est ailleurs.
+            (0 | 1, ..) => Typed::Elsewhere,
             _ => Typed::Unknown,
-        }
+        };
+        Some(typed)
     }
 }
 
-fn is_down(vk: VIRTUAL_KEY) -> bool {
+/// Le pavé numérique donne parfois « Fin » au lieu de « 1 », même verrouillé : seule la
+/// position de la touche les distingue.
+fn numeric_pad(key: RAWKEYBOARD) -> VIRTUAL_KEY {
+    const POSITIONS: [(u16, VIRTUAL_KEY); 10] = [
+        (0x52, VK_NUMPAD0),
+        (0x4F, VK_NUMPAD1),
+        (0x50, VK_NUMPAD2),
+        (0x51, VK_NUMPAD3),
+        (0x4B, VK_NUMPAD4),
+        (0x4C, VK_NUMPAD5),
+        (0x4D, VK_NUMPAD6),
+        (0x47, VK_NUMPAD7),
+        (0x48, VK_NUMPAD8),
+        (0x49, VK_NUMPAD9),
+    ];
+    let found = POSITIONS.iter().find(|(at, _)| *at == key.MakeCode);
     // SAFETY: appel sans pointeur.
-    unsafe { GetAsyncKeyState(i32::from(vk.0)) < 0 }
+    let locked = || unsafe { GetKeyState(i32::from(VK_NUMLOCK.0)) & 1 != 0 };
+    match found {
+        // Les flèches séparées ont la même position, avec cette marque en plus.
+        Some((_, digit)) if u32::from(key.Flags) & RI_KEY_E0 == 0 && locked() => *digit,
+        _ => VIRTUAL_KEY(key.VKey),
+    }
+}
+
+/// Vrai si d'autres touches ont été reçues et pas encore traitées.
+fn more_keys(window: HWND) -> bool {
+    let mut next = MSG::default();
+    // SAFETY: `next` est valide ; le message reste dans la file.
+    unsafe { PeekMessageW(&mut next, Some(window), WM_INPUT, WM_INPUT, PM_NOREMOVE) }.as_bool()
 }
 
 /// Vrai si un bouton de la souris a été pressé depuis l'appel précédent : le curseur a pu

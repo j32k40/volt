@@ -54,6 +54,8 @@ struct State {
     shown_at: Cell<Instant>,
     /// Touche pressée avant l'arrivée des résultats qu'elle vise.
     early: Cell<Option<Key>>,
+    /// Un texte de l'historique vient d'être oublié : garder la même position.
+    forgetting: Cell<bool>,
     /// Commande en attente d'une seconde validation.
     pending: RefCell<Option<Pending>>,
     requests: Sender<Request>,
@@ -124,6 +126,7 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
         shown_at: Cell::new(Instant::now()),
         asked: Cell::new(0),
         early: Cell::new(None),
+        forgetting: Cell::new(false),
         pending: RefCell::default(),
         requests,
         latest,
@@ -322,6 +325,7 @@ impl State {
             (Key::CopyPath, Some(Action::Open(path))) => Action::Copy(path),
             (Key::CopyPath, Some(Action::Paste(text))) => Action::Copy(text.into_bytes()),
             (Key::Forget, Some(Action::Paste(text))) => {
+                self.forgetting.set(true);
                 let _ = self.requests.send(Request::Forget(text));
                 return;
             }
@@ -538,9 +542,14 @@ impl State {
         let too_soon = bar.get_current() == 0
             && self.pending.borrow().is_none()
             && self.shown_at.get().elapsed() < REACTION;
-        let current = (refined && !too_soon)
+        let mut current = (refined && !too_soon)
             .then(|| items.iter().position(|i| same(i) == Some(true)))
             .flatten();
+        if self.forgetting.take() && refined && current.is_none() {
+            // La ligne suivante a pris la place du texte oublié.
+            let row = usize::try_from(bar.get_current()).unwrap_or(0);
+            current = Some(row.min(items.len().saturating_sub(1)));
+        }
         self.rows.set_vec(rows);
         self.items.replace(items);
         bar.set_current(current.unwrap_or(0) as i32);

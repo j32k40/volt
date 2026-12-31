@@ -138,3 +138,26 @@ critique. Tous les constats sont corrigés.
 | F10 | basse | démarrage avec Windows affiché actif alors que Windows l'avait désactivé | corrigé, essai ajouté |
 
 F1, F7, F8 et F9 sont corrigés par relecture du code, sans essai dédié.
+
+# Relecture de la v1.2, avant tout essai sous Windows
+
+Un relecteur indépendant. Aucun constat critique.
+
+| N° | Gravité | Constat | État |
+| --- | --- | --- | --- |
+| V1 | haute | historique : secrets courants retenus (`soleil2024`, clé BitLocker, « mot de passe » suivi d'un saut de ligne…) | corrigé : règles réécrites, exemples du relecteur ajoutés aux essais |
+| V2 | haute | après un clic dans un autre champ, l'abréviation est manquée ou coupée | corrigé, essai avec un clic |
+| V3 | moyenne | remplacement pendant que Maj ou AltGr est tenue : un mot entier peut être effacé | corrigé : attend le relâchement |
+| V4 | moyenne | lettres tapées juste après l'abréviation effacées | corrigé : réécrites après le texte ; reste un instant très court, noté dans le modèle de menace |
+| V5 | moyenne | Ctrl+Suppr maintenu efface plusieurs textes | corrigé |
+| V6 | moyenne | échec de « oublier » passé sous silence | corrigé |
+| V7 | moyenne | copie temporaire de l'historique jamais effacée | corrigé |
+| V8 | moyenne | réglages abîmés : historique effacé | corrigé |
+| V9 | moyenne | chemins Windows abîmés dans les raccourcis | corrigé |
+| V10 | basse | limite de 30 jours non tenue sans nouvelle copie | corrigé : vérifiée à chaque ouverture |
+| V11 | basse | « Beekeeper » pris pour un gestionnaire de mots de passe | corrigé |
+| V12 | basse | `c++` impossible si `c+` existe ; accents composés jamais reconnus | corrigé |
+| V13 | basse | historique écrit sur le fil de recherche | recherche accélérée ; écriture gardée (décision 41) |
+| V14 | moyenne | pavé numérique peut-être lu comme des flèches | paré par la position des touches |
+| V15 | moyenne | AltGr et verrouillage des majuscules en suivi de frappe | à vérifier sous Windows |
+| V16 | basse | une appli bloquée fige la recherche quand on désactive l'historique | corrigé |

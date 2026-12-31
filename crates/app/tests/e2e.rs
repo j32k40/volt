@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use volt_core::hotkey::Hotkey;
-use volt_platform_windows::clipboard;
 use volt_platform_windows::testing::{self, VK_DOWN, VK_ESCAPE, VK_RETURN};
 use volt_platform_windows::window::Window;
+use volt_platform_windows::{clipboard, protect};
 
 const HOTKEY: &str = "Ctrl+Alt+Shift+F22";
 /// Fond sombre de la barre (#17191e), au format 0xBBGGRR.
@@ -342,6 +342,20 @@ fn text_shortcut_then_history(bar: Window, hotkey: Hotkey, dir: &Path) {
     keys("A C");
     assert_eq!(written(), "xcdt Cordialement,\nZoé ");
 
+    // Juste après un clic, dans la même fenêtre ; puis avec un signe tapé avec Maj, et une
+    // suite tapée sans attendre.
+    testing::press(testing::VK_END).unwrap();
+    let area = testing::foreground().rect().unwrap();
+    testing::click((area.left + area.right) / 2, (area.top + area.bottom) / 2).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    keys("A");
+    testing::press_letters("cdt").unwrap();
+    testing::press_together(&[testing::VK_SHIFT, testing::VK_1]).unwrap();
+    testing::press_letters(" ok").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    keys("A C");
+    assert_eq!(written(), "Cordialement,\nZoé! ok");
+
     clipboard::copy("Rendez-vous à la gare du Nord".as_bytes()).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     clipboard::copy(b"autre chose").unwrap();
@@ -361,11 +375,30 @@ fn text_shortcut_then_history(bar: Window, hotkey: Hotkey, dir: &Path) {
     close_notepad();
     let _ = notepad.wait();
 
-    let saved = std::fs::read(dir.join("data/clipboard.bin")).unwrap();
+    let file = dir.join("data/clipboard.bin");
+    let saved = std::fs::read(&file).unwrap();
     assert!(
         !saved.windows(4).any(|w| w == b"gare"),
         "historique en clair"
     );
+    let texts = || {
+        let plain = protect::unprotect(&std::fs::read(&file).unwrap()).unwrap();
+        String::from_utf8(plain).unwrap()
+    };
+    assert!(texts().contains("gare du Nord"));
+    ask(bar, hotkey, "pp gare nord");
+    testing::press_together(&[testing::VK_CONTROL, testing::VK_DELETE]).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    close(bar);
+    assert!(!texts().contains("gare du Nord") && texts().contains("autre chose"));
+    // Vider demande une confirmation, puis efface le fichier.
+    ask(bar, hotkey, "pp");
+    testing::press(testing::VK_UP).unwrap();
+    testing::press(VK_RETURN).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(file.exists() && bar.is_visible());
+    testing::press(VK_RETURN).unwrap();
+    wait("historique vidé", LIMIT, || (!file.exists()).then_some(()));
 }
 
 fn measure_opening(bar: Window, hotkey: Hotkey, when: &str) {

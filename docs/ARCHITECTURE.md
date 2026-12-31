@@ -94,5 +94,6 @@ portable. Seul l'utilisateur y a accès.
 | --- | --- |
 | `settings.toml` | réglages |
 | `usage.toml` | fréquence d'utilisation, pour le classement |
+| `clipboard.bin` | historique du presse-papiers, chiffré, seulement s'il est activé |
 | `names.idx`, `names.journal` | index des noms et position dans le journal NTFS |
 | `content\` | index du contenu |
