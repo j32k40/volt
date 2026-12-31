@@ -46,6 +46,39 @@ impl Fuzzy {
         };
         Some(base + bonus)
     }
+
+    /// Vrai si la requête, d'au moins trois lettres, est le début de `candidate`.
+    pub fn begins(&self, candidate: &str) -> bool {
+        self.folded.len() >= 3 && crate::text::fold(candidate).starts_with(&self.folded)
+    }
+
+    /// Vrai si une seule faute (lettre en trop, manquante, remplacée ou inversée avec sa
+    /// voisine) sépare la requête du début d'un mot de `candidate`.
+    pub fn is_typo_of(&self, candidate: &str) -> bool {
+        let query: Vec<char> = self.folded.chars().collect();
+        if query.len() < MIN_TYPO {
+            return false;
+        }
+        let name: Vec<char> = crate::text::fold(candidate).chars().collect();
+        (0..name.len())
+            .filter(|&at| at == 0 || !name[at - 1].is_alphanumeric())
+            .any(|at| one_mistake(&query, &name[at..]))
+    }
+}
+
+/// En dessous, une lettre de différence rapproche des mots sans rapport.
+const MIN_TYPO: usize = 4;
+
+fn one_mistake(query: &[char], name: &[char]) -> bool {
+    let same = query.iter().zip(name).take_while(|(a, b)| a == b).count();
+    let (q, n) = (&query[same..], &name[same..]);
+    if q.is_empty() {
+        return true;
+    }
+    n.starts_with(&q[1..])
+        || !n.is_empty() && n[1..].starts_with(&q[1..])
+        || !n.is_empty() && n[1..].starts_with(q)
+        || q.len() > 1 && n.len() > 1 && q[0] == n[1] && q[1] == n[0] && n[2..].starts_with(&q[2..])
 }
 
 #[cfg(test)]
@@ -68,6 +101,23 @@ mod tests {
         assert_eq!(best("frfx", &apps), Some("Firefox"));
         assert_eq!(best("parametres", &apps), Some("Paramètres"));
         assert_eq!(best("zzz", &apps), None);
+    }
+
+    #[test]
+    fn one_typing_mistake_is_forgiven() {
+        for (typed, name) in [
+            ("firefxo", "Firefox"),
+            ("ntoepad", "Notepad"),
+            ("wrod", "Microsoft Word"),
+            ("excell", "Excel"),
+            ("parramet", "Paramètres"),
+            ("cslcul", "Calculatrice"),
+        ] {
+            assert!(Fuzzy::new(typed).is_typo_of(name), "{typed}");
+        }
+        assert!(!Fuzzy::new("cslcil").is_typo_of("Calculatrice"));
+        assert!(!Fuzzy::new("wod").is_typo_of("Word"));
+        assert!(!Fuzzy::new("chat").is_typo_of("Word"));
     }
 
     #[test]

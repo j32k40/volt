@@ -1,17 +1,21 @@
 //! Calculatrice : analyseur descendant, profondeur et longueur bornées.
 
+use crate::lang::Lang;
+use crate::number;
+
 const MAX_LEN: usize = 256;
 const MAX_DEPTH: u32 = 64;
 
 /// Évalue `input`. `None` si ce n'est pas un calcul, ou s'il n'a pas de résultat
 /// fini. Un nombre seul n'est pas un calcul.
-pub fn eval(input: &str) -> Option<f64> {
+pub fn eval(input: &str, lang: Lang) -> Option<f64> {
     let input = input.trim().trim_end_matches('=').trim_end();
-    if input.is_empty() || input.len() > MAX_LEN {
+    if input.is_empty() || input.len() > MAX_LEN || is_date(input) {
         return None;
     }
     let mut p = Parser {
         chars: input.chars().collect(),
+        lang,
         pos: 0,
         depth: 0,
         worked: false,
@@ -19,6 +23,19 @@ pub fn eval(input: &str) -> Option<f64> {
     let v = p.sum()?.value;
     p.spaces();
     (p.pos == p.chars.len() && p.worked && v.is_finite()).then_some(v)
+}
+
+/// « 2024-10-12 » ou « 12/10/2024 » : un début de nom de fichier, pas un calcul.
+fn is_date(input: &str) -> bool {
+    ['-', '/'].into_iter().any(|separator| {
+        let parts: Vec<&str> = input.split(separator).collect();
+        let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        parts.iter().all(|p| digits(p))
+            && matches!(
+                parts.iter().map(|p| p.len()).collect::<Vec<_>>()[..],
+                [4, 1..=2, 1..=2] | [1..=2, 1..=2, 4]
+            )
+    })
 }
 
 /// 12 chiffres significatifs : 0,1 + 0,2 s'affiche « 0.3 ».
@@ -52,6 +69,7 @@ struct Value {
 
 struct Parser {
     chars: Vec<char>,
+    lang: Lang,
     pos: usize,
     depth: u32,
     worked: bool,
@@ -88,12 +106,17 @@ impl Parser {
             } else {
                 right.value
             };
+            let mut value = if op == '+' {
+                left.value + amount
+            } else {
+                left.value - amount
+            };
+            // Reste d'arrondi : 0,1 + 0,2 - 0,3 vaut 0, pas 5,5e-17.
+            if value.abs() <= 4.0 * f64::EPSILON * left.value.abs().max(amount.abs()) {
+                value = 0.0;
+            }
             left = Value {
-                value: if op == '+' {
-                    left.value + amount
-                } else {
-                    left.value - amount
-                },
+                value,
                 percent: false,
             };
             self.worked = true;
@@ -190,15 +213,8 @@ impl Parser {
     }
 
     fn number(&mut self) -> Option<f64> {
-        let mut text = String::new();
-        while let Some(&c) = self.chars.get(self.pos) {
-            match c {
-                '0'..='9' => text.push(c),
-                '.' | ',' => text.push('.'),
-                _ => break,
-            }
-            self.pos += 1;
-        }
+        let (mut text, len) = number::read(&self.chars[self.pos..], self.lang)?;
+        self.pos += len;
         // « 1e3 », mais pas « 2e » (constante) ni « 2e+x ».
         if matches!(self.chars.get(self.pos), Some('e' | 'E')) {
             let sign = usize::from(matches!(self.chars.get(self.pos + 1), Some('+' | '-')));
@@ -254,7 +270,7 @@ mod tests {
     use super::*;
 
     fn show(s: &str) -> Option<String> {
-        eval(s).map(format)
+        eval(s, Lang::Fr).map(format)
     }
 
     #[test]
@@ -276,25 +292,50 @@ mod tests {
             ("2*pi", "6.28318530718"),
             ("2^100", "1.26765060023e30"),
             ("1000000 * 1000000", "1000000000000"),
+            ("1 000 + 1", "1001"),
+            ("1,000 + 1", "2"),
+            ("0,1 + 0,2 - 0,3", "0"),
+            ("12/4/2", "1.5"),
         ] {
             assert_eq!(show(input).as_deref(), Some(want), "{input}");
         }
     }
 
     #[test]
+    fn english_thousands() {
+        assert_eq!(eval("1,000 + 1", Lang::En), Some(1001.0));
+        assert_eq!(eval("1,234.5 * 2", Lang::En), Some(2469.0));
+    }
+
+    #[test]
     fn not_a_calculation() {
         for input in [
-            "", "42", "-5", "(3)", "pi", "e", "1/0", "1+", "(1+2", "1..2+1", "chat", "2 chats",
-            "sqrt(-1)", "c++", "1,2,3+1",
+            "",
+            "42",
+            "-5",
+            "(3)",
+            "pi",
+            "e",
+            "1/0",
+            "1+",
+            "(1+2",
+            "1..2+1",
+            "chat",
+            "2 chats",
+            "sqrt(-1)",
+            "c++",
+            "1,2,3+1",
+            "2024-10-12",
+            "12/10/2024",
         ] {
-            assert_eq!(eval(input), None, "{input}");
+            assert_eq!(eval(input, Lang::Fr), None, "{input}");
         }
     }
 
     #[test]
     fn hostile_nesting_is_refused() {
-        assert_eq!(eval(&format!("{}1", "(".repeat(250))), None);
-        assert_eq!(eval(&"2^".repeat(120)), None);
-        assert_eq!(eval(&"1+".repeat(5_000)), None);
+        assert_eq!(eval(&format!("{}1", "(".repeat(250)), Lang::Fr), None);
+        assert_eq!(eval(&"2^".repeat(120), Lang::Fr), None);
+        assert_eq!(eval(&"1+".repeat(5_000), Lang::Fr), None);
     }
 }

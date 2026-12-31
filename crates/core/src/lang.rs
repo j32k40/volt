@@ -10,9 +10,9 @@ macro_rules! texts {
     ($($name:ident: $fr:literal, $en:literal;)*) => {
         /// Un champ par texte : une traduction manquante ne compile pas.
         #[derive(Debug)]
-        pub struct Texts { $(pub $name: &'static str,)* }
-        static FR: Texts = Texts { $($name: $fr,)* };
-        static EN: Texts = Texts { $($name: $en,)* };
+        pub struct Texts { pub lang: Lang, $(pub $name: &'static str,)* }
+        static FR: Texts = Texts { lang: Lang::Fr, $($name: $fr,)* };
+        static EN: Texts = Texts { lang: Lang::En, $($name: $en,)* };
     };
 }
 
@@ -20,6 +20,7 @@ texts! {
     placeholder: "Applis, fichiers, calculs, web…", "Apps, files, math, web…";
     tag_app: "Appli", "App";
     tag_file: "Fichier", "File";
+    tag_program: "Programme", "Program";
     tag_content: "Contenu", "Content";
     tag_copy: "Copier", "Copy";
     tag_web: "Web", "Web";

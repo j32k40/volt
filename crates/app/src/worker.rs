@@ -164,7 +164,7 @@ pub fn start(
         icons,
         shell,
         passages,
-        last: (0, String::new(), Vec::new()),
+        last: Search::default(),
         requests: tx.clone(),
     };
     std::thread::Builder::new()
@@ -205,9 +205,17 @@ struct Worker {
     icons: Icons,
     shell: Sender<Errand>,
     passages: Sender<(u64, String)>,
-    /// Dernière recherche faite, et ses fichiers.
-    last: (u64, String, Vec<FileHit>),
+    last: Search,
     requests: Sender<Request>,
+}
+
+/// Dernière recherche faite, et ce qu'elle a donné.
+#[derive(Default)]
+struct Search {
+    n: u64,
+    text: String,
+    files: Vec<FileHit>,
+    passages: Vec<Passage>,
 }
 
 impl Worker {
@@ -222,15 +230,20 @@ impl Worker {
             Request::Apps(list) => {
                 if list != self.apps {
                     self.apps = list;
-                    self.refine(self.last.0, &[]);
+                    self.refine();
                 }
             }
-            Request::Passages(n, passages) => self.refine(n, &passages),
+            Request::Passages(n, passages) => {
+                if self.last.n == n {
+                    self.last.passages = passages;
+                    self.refine();
+                }
+            }
             Request::Used(id) => {
                 self.usage.record(&id, now());
-                if let Err(e) = self.storage.save_usage(&self.usage) {
-                    (self.reply)(Reply::Failed(e.to_string()));
-                }
+                // Sans conséquence visible : un message rouvrirait la barre par-dessus
+                // l'appli qui vient d'être lancée.
+                let _ = self.storage.save_usage(&self.usage);
             }
         }
     }
@@ -271,23 +284,33 @@ impl Worker {
         let Some(files) = self.names.search(&text, FILE_CANDIDATES, &|| !latest.is(n)) else {
             return;
         };
-        self.last = (n, text, files);
-        self.answer(&[], false);
-        let text = &self.last.1;
+        self.last = Search {
+            n,
+            text,
+            files,
+            passages: Vec::new(),
+        };
+        self.answer(false);
+        let text = &self.last.text;
         if text.trim().chars().count() >= MIN_CONTENT_QUERY {
             let _ = self.passages.send((n, text.clone()));
         }
     }
 
     /// Complète la dernière réponse, si c'est encore celle qui est affichée.
-    fn refine(&self, n: u64, passages: &[Passage]) {
-        if self.last.0 == n && self.latest.is(n) {
-            self.answer(passages, true);
+    fn refine(&self) {
+        if self.latest.is(self.last.n) {
+            self.answer(true);
         }
     }
 
-    fn answer(&self, passages: &[Passage], refined: bool) {
-        let (n, text, files) = &self.last;
+    fn answer(&self, refined: bool) {
+        let Search {
+            n,
+            text,
+            files,
+            passages,
+        } = &self.last;
         let items = Sources {
             apps: &self.apps,
             config: &self.config,
