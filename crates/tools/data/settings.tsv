@@ -1,0 +1,169 @@
+Accès professionnel ou scolaire	Access work or school	ms-settings:workplace	Workplace
+Comptes d’applications et de messagerie	Email and app accounts	ms-settings:emailandaccounts	
+Famille et autres personnes	Family and other people	ms-settings:otherusers	Other users
+Options de connexion	Sign-in options	ms-settings:signinoptions	
+Options de connexion - Verrouillage dynamique	Sign-in options - Dynamic lock	ms-settings:signinoptions-dynamiclock	
+Synchroniser vos paramètres	Sync your settings	ms-settings:sync	
+Mes informations	Your info	ms-settings:yourinfo	
+Applications installées	Installed apps	ms-settings:appsfeatures	Uninstall désinstaller supprimer programme
+Fonctionnalités de l’application	App features	ms-settings:appsfeatures-app	
+Applications pour les sites web	Apps for websites	ms-settings:appsforwebsites	
+Applications par défaut	Default apps	ms-settings:defaultapps	navigateur par défaut
+Gérer les fonctionnalités facultatives	Manage optional features	ms-settings:optionalfeatures	
+Cartes hors connexion	Offline Maps	ms-settings:maps	
+Cartes hors connexion - télécharger les cartes	Offline Maps - Download maps	ms-settings:maps-downloadmaps	
+Applications de démarrage	Startup apps	ms-settings:startupapps	lancement automatique
+Lecture de vidéo	Video playback	ms-settings:videoplayback	
+Lecture automatique	AutoPlay	ms-settings:autoplay	
+Bluetooth	Bluetooth	ms-settings:bluetooth	casque
+Appareils connectés	Connected Devices	ms-settings:connecteddevices	
+Souris et pavé tactile	Mouse and touchpad	ms-settings:mousetouchpad	
+Stylet et Windows Ink	Pen and Windows Ink	ms-settings:pen	
+Imprimantes et scanneurs	Printers and scanners	ms-settings:printers	scanner
+Pavé tactile	Touchpad	ms-settings:devices-touchpad	
+Saisie	Typing	ms-settings:typing	
+USB	USB	ms-settings:usb	
+Molette Surface Dial	Wheel	ms-settings:wheel	
+Téléphone	Phone	ms-settings:mobile-devices	Mobile devices
+Accessibilité : son	Accessibility: sound	ms-settings:easeofaccess-audio	Mono Volume Audio alerts
+Sous-titres	Closed captions	ms-settings:easeofaccess-closedcaptioning	
+Filtres de couleur	Color filters	ms-settings:easeofaccess-colorfilter	Inverted colors Grayscale Red-green Blue-yellow Green week Red week deuteranopia protanopia tritanopia
+Pointeur de la souris	Mouse pointer	ms-settings:easeofaccess-MousePointer	Touch feedback
+Accessibilité : affichage	Accessibility: display	ms-settings:easeofaccess-display	Transparency Animations Scroll bars Size
+Contrôle visuel	Eye control	ms-settings:easeofaccess-eyecontrol	
+Contraste élevé	High contrast	ms-settings:easeofaccess-highcontrast	
+Accessibilité : clavier	Accessibility: keyboard	ms-settings:easeofaccess-keyboard	Print screen Shortcuts On-Screen Keys Scroll Lock Caps Lock Num Lock
+Loupe	Magnifier	ms-settings:easeofaccess-magnifier	Zoom
+Accessibilité : souris	Accessibility: mouse	ms-settings:easeofaccess-mouse	Keypad Touch
+Narrateur	Narrator	ms-settings:easeofaccess-narrator	
+Reconnaissance vocale	Speech	ms-settings:easeofaccess-speechrecognition	Recognition Talk
+Diffusion	Broadcasting	ms-settings:gaming-broadcasting	
+Barre de jeu	Game bar	ms-settings:gaming-gamebar	
+Jeux DVR	Game DVR	ms-settings:gaming-gamedvr	
+Mode jeu	Game Mode	ms-settings:gaming-gamemode	
+Ne pas déranger pendant un jeu	Playing a game full screen	ms-settings:quietmomentsgame	Quiet moments game
+Réseau Xbox	Xbox Networking	ms-settings:gaming-xboxnetworking	
+Mode Avion	Airplane mode	ms-settings:network-airplanemode	
+Cellulaire et SIM	Cellular and SIM	ms-settings:network-cellular	
+Utilisation des données	Data usage	ms-settings:datausage	
+Accès à distance	Dial-up	ms-settings:network-dialup	
+Accès direct	Direct access	ms-settings:network-directaccess	
+Ethernet	Ethernet	ms-settings:network-ethernet	DNS SDNS SecureDNS Gateway DHCP IP
+Réseaux Wi-Fi connus	Manage known networks	ms-settings:network-wifisettings	Wi-Fi settings wifi
+Point d’accès mobile	Mobile hotspot	ms-settings:network-mobilehotspot	
+NFC	NFC	ms-settings:nfctransactions	NFC Transactions
+Proxy	Proxy	ms-settings:network-proxy	
+État du réseau	Network status	ms-settings:network-status	
+Réseau	Network	ms-settings:network	DNS SDNS SecureDNS Gateway DHCP IP
+VPN	VPN	ms-settings:network-vpn	
+Wi-Fi	Wi-Fi	ms-settings:network-wifi	Wireless Metered connection wifi sans fil internet
+Appel Wi-Fi	Wi-Fi Calling	ms-settings:network-wificalling	wifi
+Arrière-plan	Background	ms-settings:personalization-background	Wallpaper Picture Image
+Dossiers du menu Démarrer	Choose which folders appear on Start	ms-settings:personalization-start-places	Start places
+Couleurs et mode sombre	Colors and dark mode	ms-settings:colors	Dark mode Light mode Dark color Light color App color Taskbar color Window border thème nuit
+Écran de verrouillage	Lock screen	ms-settings:lockscreen	Image Picture
+Personnalisation	Personalization	ms-settings:personalization	
+Menu Démarrer	Start	ms-settings:personalization-start	
+Barre des tâches	Taskbar	ms-settings:taskbar	
+Thèmes	Themes	ms-settings:themes	
+Confidentialité : informations sur le compte	Privacy: account info	ms-settings:privacy-accountinfo	
+Confidentialité : historique de l’activité	Privacy: activity history	ms-settings:privacy-activityhistory	
+Confidentialité : diagnostics de l’application	Privacy: app diagnostics	ms-settings:privacy-appdiagnostics	
+Confidentialité : téléchargements automatiques de fichiers	Privacy: automatic file downloads	ms-settings:privacy-automaticfiledownloads	
+Confidentialité : applications en arrière-plan	Privacy: background Apps	ms-settings:privacy-backgroundapps	
+Confidentialité : calendrier	Privacy: calendar	ms-settings:privacy-calendar	
+Confidentialité : historique des appels	Privacy: call history	ms-settings:privacy-callhistory	
+Confidentialité : appareil photo	Privacy: camera	ms-settings:privacy-webcam	
+Confidentialité : contacts	Privacy: contacts	ms-settings:privacy-contacts	
+Confidentialité : documents	Privacy: documents	ms-settings:privacy-documents	
+Confidentialité : e-mail	Privacy: email	ms-settings:privacy-email	
+Confidentialité : suivi oculaire	Privacy: eye tracker	ms-settings:privacy-eyetracker	
+Confidentialité : commentaires et diagnostics	Privacy: feedback and diagnostics	ms-settings:privacy-feedback	
+Confidentialité : système de fichiers	Privacy: file system	ms-settings:privacy-broadfilesystemaccess	
+Confidentialité : entrée manuscrite et saisie	Privacy: inking and typing	ms-settings:privacy-speechtyping	Speech typing
+Confidentialité : emplacement	Privacy: location	ms-settings:privacy-location	
+Confidentialité : messagerie	Privacy: messaging	ms-settings:privacy-messaging	
+Confidentialité : microphone	Privacy: microphone	ms-settings:privacy-microphone	
+Confidentialité : mouvement	Privacy: motion	ms-settings:privacy-motion	
+Confidentialité : notifications	Privacy: notifications	ms-settings:privacy-notifications	
+Confidentialité : autres appareils	Privacy: other devices	ms-settings:privacy-customdevices	Custom devices
+Confidentialité : appels téléphoniques	Privacy: phone calls	ms-settings:privacy-phonecalls	
+Confidentialité : images	Privacy: pictures	ms-settings:privacy-pictures	
+Confidentialité : signaux radio	Privacy: radios	ms-settings:privacy-radios	
+Confidentialité : voix	Speech	ms-settings:privacy-speech	
+Confidentialité : tâches	Privacy: tasks	ms-settings:privacy-tasks	
+Confidentialité : vidéos	Privacy: videos	ms-settings:privacy-videos	
+Confidentialité : activation vocale	Privacy: voice activation	ms-settings:privacy-voiceactivation	
+À propos de cet ordinateur	About	ms-settings:about	RAM Processor OS ID Edition Version mémoire processeur version nom du pc
+Paramètres d’affichage avancés	Advanced display settings	ms-settings:display-advanced	
+Volume des applications et préférences de l'appareil	App volume and device preferences	ms-settings:apps-volume	
+Économiseur de batterie	Battery Saver	ms-settings:batterysaver	
+Paramètres de l’économiseur de batterie	Battery Saver settings	ms-settings:batterysaver-settings	
+Utilisation de la batterie	Battery use	ms-settings:batterysaver-usagedetails	Battery saver usage details
+Presse-papiers	Clipboard	ms-settings:clipboard	copier coller
+Écran	Display	ms-settings:display	Night light Blue light Warmer color Red eye résolution moniteur luminosité
+Emplacement d'enregistrement par défaut	Default Save Locations	ms-settings:savelocations	
+Rotation de l'écran	Screen rotation	ms-settings:screenrotation	
+Duplication de mon affichage	Duplicating my display	ms-settings:quietmomentspresentation	Presentation
+Pendant ces heures	During these hours	ms-settings:quietmomentsscheduled	Scheduled
+Chiffrement	Encryption	ms-settings:deviceencryption	
+Assistant de concentration - heures de tranquillité	Focus assist - Quiet hours	ms-settings:quiethours	
+Assistant de concentration - moments de tranquillité	Focus assist - Quiet moments	ms-settings:quietmomentshome	
+Paramètres graphiques	Graphics settings	ms-settings:display-advancedgraphics	Advanced graphics
+Multitâche	Multitasking	ms-settings:multitasking	Timeline Tab Alt+Tab Virtual Desktops
+Paramètres d’éclairage nocturne	Night light settings	ms-settings:nightlight	
+Projection sur ce PC	Projecting to this PC	ms-settings:project	
+Expériences partagées	Shared experiences	ms-settings:crossdevice	Crossdevice
+Mode tablette	Tablet mode	ms-settings:tabletmode	
+Notifications et actions	Notifications and actions	ms-settings:notifications	
+Bureau à distance	Remote Desktop	ms-settings:remotedesktop	
+Alimentation et mise en veille	Power and sleep	ms-settings:powersleep	veille énergie
+Son	Sound	ms-settings:sound	volume haut-parleur micro
+Stockage	Storage	ms-settings:storagesense	
+Stratégies de stockage	Storage policies	ms-settings:storagepolicies	
+Date et heure	Date and time	ms-settings:dateandtime	
+Région	Region	ms-settings:regionformatting	Region formatting
+Clavier	Keyboard	ms-settings:keyboard	langue de saisie
+Langue et région	Regional language	ms-settings:regionlanguage	
+Voix	Speech	ms-settings:speech	
+Activation	Activation	ms-settings:activation	
+Sauvegarde	Backup	ms-settings:backup	
+Optimisation de la distribution	Delivery Optimization	ms-settings:delivery-optimization	
+Localiser mon appareil	Find My Device	ms-settings:findmydevice	
+Pour les développeurs	For developers	ms-settings:developers	
+Récupération	Recovery	ms-settings:recovery	
+Résoudre les problèmes	Troubleshoot	ms-settings:troubleshoot	
+Sécurité Windows	Windows Security	ms-settings:windowsdefender	Windows Defender Firewall Virus Core Isolation Security Processor Isolated Browsing Exploit Protection antivirus pare-feu
+Programme Windows Insider	Windows Insider Program	ms-settings:windowsinsider	
+Windows Update	Windows Update	ms-settings:windowsupdate	mettre à jour
+Windows Update - Rechercher les mises à jour	Windows Update - Check for updates	ms-settings:windowsupdate-action	
+Windows Update - Options avancées	Windows Update - Advanced options	ms-settings:windowsupdate-options	
+Windows Update - Options de redémarrage	Windows Update - Restart options	ms-settings:windowsupdate-restartoptions	
+Windows Update - Afficher l’historique des mises à jour	Windows Update - View update history	ms-settings:windowsupdate-history	
+Windows Update - Afficher les mises à jour facultatives	Windows Update - View optional updates	ms-settings:windowsupdate-optionalupdates	
+Outils d’administration (panneau de configuration)	Administrative Tools (control panel)	control:AdministrativeTools	panneau de configuration control panel
+Sauvegarder et restaurer (panneau de configuration)	Backup and Restore (control panel)	control:BackupAndRestore	panneau de configuration control panel
+Chiffrement de lecteur BitLocker (panneau de configuration)	BitLocker Drive Encryption (control panel)	control:BitLockerDriveEncryption	panneau de configuration control panel
+Gestion des couleurs (panneau de configuration)	Color management (control panel)	control:ColorManagement	panneau de configuration control panel
+Gestionnaire d’informations d’identification (panneau de configuration)	Credential manager (control panel)	control:CredentialManager	panneau de configuration control panel
+Programmes par défaut (panneau de configuration)	Default programs (control panel)	control:DefaultPrograms	panneau de configuration control panel
+Gestionnaire de périphériques (panneau de configuration)	Device manager (control panel)	control:DeviceManager	panneau de configuration control panel
+Appareils et imprimantes (panneau de configuration)	Devices and printers (control panel)	control:DevicesAndPrinters	panneau de configuration control panel
+Centre d’options d'ergonomie (panneau de configuration)	Ease of access center (control panel)	control:EaseOfAccessCenter	panneau de configuration control panel
+Options de dossier (panneau de configuration)	Folder options (control panel)	control:FolderOptions	panneau de configuration control panel
+Contrôleurs de jeu (panneau de configuration)	Game controllers (control panel)	control:GameControllers	panneau de configuration control panel
+Options d’indexation (panneau de configuration)	Indexing options (control panel)	control:IndexingOptions	panneau de configuration control panel
+Options Internet (panneau de configuration)	Internet options (control panel)	control:InternetOptions	panneau de configuration control panel
+Centre réseau et partage (panneau de configuration)	Network and sharing center (control panel)	control:NetworkAndSharingCenter	panneau de configuration control panel
+Options d’alimentation (panneau de configuration)	Power options (control panel)	control:PowerOptions	panneau de configuration control panel
+Programmes et fonctionnalités (panneau de configuration)	Programs and features (control panel)	control:ProgramsAndFeatures	panneau de configuration control panel
+Récupération (panneau de configuration)	Recovery (control panel)	control:Recovery	panneau de configuration control panel
+Région et langue (panneau de configuration)	Region and language (control panel)	control:RegionAndLanguage	panneau de configuration control panel
+Connexions RemoteApp et ordinateur de bureau (panneau de configuration)	RemoteApp and desktop connections (control panel)	control:RemoteAppAndDesktopConnections	panneau de configuration control panel
+Scanneurs et appareils photo (panneau de configuration)	Scanners and cameras (control panel)	control:ScannersAndCameras	panneau de configuration control panel
+Reconnaissance vocale (panneau de configuration)	Speech recognition (control panel)	control:SpeechRecognition	panneau de configuration control panel
+Centre de synchronisation (panneau de configuration)	Sync center (control panel)	control:SyncCenter	panneau de configuration control panel
+Synthèse vocale (panneau de configuration)	Text to speech (control panel)	control:TextToSpeech	panneau de configuration control panel
+Comptes d'utilisateur (panneau de configuration)	User accounts (control panel)	control:UserAccounts	panneau de configuration control panel
+Pare-feu Windows (panneau de configuration)	Windows Firewall (control panel)	control:WindowsFirewall	panneau de configuration control panel
+Centre de mobilité Windows (panneau de configuration)	Windows Mobility Center (control panel)	control:MobilityCenter	panneau de configuration control panel

@@ -8,6 +8,7 @@ use volt_core::history::{Entry, History};
 use volt_core::lang::Texts;
 use volt_core::usage::Usage;
 use volt_core::{calc, text, units, web};
+use volt_tools::{Act, Context, Line, Tool};
 
 const MAX_APPS: usize = 6;
 const MAX_FILES: usize = 10;
@@ -39,6 +40,29 @@ pub enum Action {
     /// Vide l'historique, après confirmation.
     ClearHistory,
     Settings,
+    /// Écrit ce texte dans la barre.
+    Fill(String),
+    /// Copie sans laisser de trace dans les historiques.
+    CopySecret(String),
+    /// Appli ou fichier à ouvrir en administrateur, avec l'accord de Windows.
+    LaunchAsAdmin(App),
+    OpenAsAdmin(Vec<u8>),
+    /// Page des Paramètres ou du Panneau de configuration.
+    SettingsPage(&'static str),
+    /// Fenêtre à mettre au premier plan, ou à fermer.
+    Switch(isize),
+    CloseWindow(isize),
+    /// Programme à arrêter, avec le numéro de ses processus.
+    Stop(String, Vec<u32>),
+    Volume(u8),
+    /// Commande tapée par l'utilisateur.
+    Shell(String),
+    Ssh(String),
+    /// Jeu Steam, par son numéro.
+    Game(u32),
+    /// Prévient après ce nombre de secondes.
+    Timer(u32, String),
+    CancelTimer(u64),
     /// Simple message : rien à faire.
     Nothing,
 }
@@ -62,10 +86,12 @@ pub enum IconKey {
     /// Extension en minuscules, vide si le nom n'en a pas.
     Type(String),
     Folder,
+    /// Carré de cette couleur, en 0xRRVVBB.
+    Color(u32),
 }
 
 impl IconKey {
-    fn of_file(name: &str) -> Self {
+    pub fn of_file(name: &str) -> Self {
         // Une extension connue de Windows est courte, et sans espace.
         let extension = name.rsplit_once('.').map(|(_, e)| e.to_lowercase());
         let known = |e: &String| e.len() <= 16 && e.chars().all(char::is_alphanumeric);
@@ -81,22 +107,16 @@ impl Action {
             Self::Launch(app) => Some(format!("app:{}", app.id)),
             Self::System(c) => Some(c.id().to_owned()),
             Self::Open(path) => Some(file_id(path)),
-            Self::OpenUrl(_)
-            | Self::Copy(_)
-            | Self::Reveal(_)
-            | Self::Paste(_)
-            | Self::ReadImage
-            | Self::Browse
-            | Self::ClearHistory
-            | Self::Settings
-            | Self::Nothing => None,
+            Self::SettingsPage(target) => Some(format!("page:{target}")),
+            Self::Game(id) => Some(format!("game:{id}")),
+            _ => None,
         }
     }
 
     pub fn needs_confirmation(&self) -> bool {
         match self {
             Self::System(command) => command.needs_confirmation(),
-            Self::ClearHistory => true,
+            Self::ClearHistory | Self::Stop(..) => true,
             _ => false,
         }
     }
@@ -107,6 +127,15 @@ fn has_word(name: &str, query: &str) -> bool {
     let (name, query) = (text::fold(name), text::fold(query));
     name.match_indices(&query)
         .any(|(at, _)| !name[..at].ends_with(char::is_alphanumeric))
+}
+
+fn is_long(name: &str) -> bool {
+    name.split_whitespace().count() > 2
+}
+
+/// Vrai si chaque mot de `query` commence un mot de `name`.
+fn begins_words(name: &str, query: &str) -> bool {
+    query.split_whitespace().all(|word| has_word(name, word))
 }
 
 fn file_id(path: &[u8]) -> String {
@@ -128,6 +157,24 @@ pub struct Passage {
     pub excerpt: String,
 }
 
+/// Réponses des extensions qui interrogent Windows, arrivées après les autres.
+#[derive(Clone, Debug, Default)]
+pub struct Live {
+    /// Demandées par un mot-clé ou un chemin : elles passent en premier.
+    pub first: Vec<Item>,
+    /// Trouvées en plus, comme un favori.
+    pub more: Vec<Item>,
+}
+
+/// Minuteur en cours.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub id: u64,
+    pub label: String,
+    /// En secondes, comme `Sources::now`.
+    pub due: u64,
+}
+
 pub struct Sources<'a> {
     pub apps: &'a [App],
     pub config: &'a Config,
@@ -136,6 +183,9 @@ pub struct Sources<'a> {
     pub passages: &'a [Passage],
     /// Absent s'il est désactivé.
     pub history: Option<&'a History>,
+    pub live: &'a Live,
+    pub timers: &'a [Running],
+    pub tools: &'a Context,
     pub texts: &'static Texts,
     pub now: u64,
 }
@@ -147,6 +197,12 @@ pub const BROWSE_QUERY: &str = "pp ";
 /// Une liste plus longue serait plus vite parcourue en tapant un mot.
 const MAX_HISTORY: usize = 50;
 const MAX_CLIP: usize = 90;
+
+/// Saisies qui montrent toutes les extensions.
+const HELP: &[&str] = &["?", "aide", "help", "extensions"];
+const MAX_PAGES: usize = 3;
+/// Une ou deux lettres désignent trop de réglages.
+const MIN_PAGE_QUERY: usize = 3;
 
 /// Recherche dans l'historique demandée par cette saisie.
 fn browsing(query: &str) -> Option<&str> {
@@ -170,11 +226,30 @@ impl Sources<'_> {
             let t = self.texts;
             items.push(self.message(t.clipboard, t.clipboard_off, t.settings, Action::Settings));
         }
+        if HELP.contains(&text::fold(query).as_str()) {
+            return self.help();
+        }
+        let called = volt_tools::called(query, &self.config.disabled_tools);
+        if let Some((tool, rest)) = called {
+            items.extend(self.tool(tool, rest));
+        } else {
+            let found = volt_tools::recognized(query, self.tools, &self.config.disabled_tools);
+            items.extend(found.into_iter().map(|line| self.line(line)));
+        }
+        items.extend(self.live.first.iter().cloned());
         items.extend(self.answer(query));
         items.extend(self.text_shortcut(query));
+        items.extend(web::as_address(query).map(|url| {
+            let title = format!("{} {query}", self.texts.open_address);
+            self.web(&title, url)
+        }));
         let shortcut = web::match_shortcut(&self.config.web_shortcuts, query).and_then(|(s, q)| {
             Some(self.web(&format!("{} : {q}", s.name), web::build_url(&s.url, q)?))
         });
+        if shortcut.is_none() {
+            let built_in = web::match_built_in(query);
+            items.extend(built_in.map(|(name, url)| self.web(name, url)));
+        }
         items.extend(shortcut);
 
         let mut ranked = self.apps_and_commands(query);
@@ -186,14 +261,31 @@ impl Sources<'_> {
         let mut typos = Vec::new();
         if ranked.is_empty() {
             let fuzzy = Fuzzy::new(query);
-            typos = self.named_like(|name| fuzzy.is_typo_of(name).then_some(1));
+            typos = self.named_like(query, |name| fuzzy.is_typo_of(name).then_some(1));
             if !files.iter().any(|f| has_word(&f.title, query)) {
                 ranked.append(&mut typos);
             }
         }
         let items_of = |found: Vec<(f64, Item)>| found.into_iter().take(MAX_APPS).map(|(_, i)| i);
+        let had_apps = !ranked.is_empty();
         items.extend(items_of(ranked));
+        // Un mot-clé seul rappelle comment s'en servir, sans cacher une appli de ce nom.
+        if let Some((tool, "")) = called
+            && self.live.first.is_empty()
+        {
+            items.push(self.reminder(tool));
+        }
+        let mut pages = match called {
+            None => self.pages(query, MAX_PAGES),
+            Some(_) => Vec::new(),
+        };
+        // Un réglage passe avant les fichiers seulement si aucune appli ne porte ce nom.
+        if !had_apps {
+            items.append(&mut pages);
+        }
         items.extend(files);
+        items.append(&mut pages);
+        items.extend(self.live.more.iter().cloned());
         items.extend(items_of(typos));
         items.extend(self.passages());
 
@@ -203,6 +295,100 @@ impl Sources<'_> {
             fallback.map(|url| self.web(&format!("{} : {query}", self.texts.search_web), url)),
         );
         items
+    }
+
+    fn help(&self) -> Vec<Item> {
+        let t = self.texts;
+        let off = |tool: &&Tool| !self.config.disabled_tools.iter().any(|id| id == tool.id);
+        let mut items: Vec<Item> = volt_tools::TOOLS
+            .iter()
+            .filter(off)
+            .map(|tool| self.reminder(tool))
+            .collect();
+        let own: Vec<(&str, &str)> = (self.config.web_shortcuts.iter())
+            .map(|s| (s.keyword.as_str(), s.name.as_str()))
+            .collect();
+        let built_in = web::built_in().filter(|(key, _)| own.iter().all(|(k, _)| k != key));
+        let row = |(key, name): (&str, &str)| {
+            let action = Action::Fill(format!("{key} "));
+            let about = format!("{key} … · {}", t.web_shortcut);
+            self.message(&text::display_safe(name), &about, t.tag_web, action)
+        };
+        items.extend(own.iter().copied().map(row));
+        items.extend(built_in.map(row));
+        items
+    }
+
+    /// Rappel de ce que fait une extension, avec un exemple.
+    fn reminder(&self, tool: &Tool) -> Item {
+        let lang = self.texts.lang;
+        let fill = Action::Fill(format!("{} ", tool.keyword(lang)));
+        let example = format!("{} · {}", tool.sample(lang).trim_end(), tool.id);
+        self.message(tool.title(lang), &example, self.texts.tag_tool, fill)
+    }
+
+    fn tool(&self, tool: &Tool, rest: &str) -> Vec<Item> {
+        let t = self.texts;
+        let mut items = Vec::new();
+        match tool.id {
+            "settings" => items = self.pages(rest, MAX_FILES),
+            "shell" if !rest.is_empty() => {
+                let action = Action::Shell(rest.into());
+                let title = text::display_safe(rest);
+                items.push(self.message(&title, t.run_command, t.tag_run, action));
+            }
+            "volume" => {
+                if let Ok(level @ 0..=100) = rest.trim_end_matches(['%', ' ']).parse::<u8>() {
+                    let title = format!("{} {level} %", t.set_volume);
+                    items.push(self.message(&title, "", t.tag_command, Action::Volume(level)));
+                }
+            }
+            "timer" if rest.is_empty() => {
+                items.extend(self.timers.iter().map(|timer| {
+                    let left = timer.due.saturating_sub(self.now);
+                    let left = format!("{} {}:{:02}", t.timer_left, left / 60, left % 60);
+                    let title = format!("{} : {}", t.cancel_timer, timer.label);
+                    let action = Action::CancelTimer(timer.id);
+                    self.message(&text::display_safe(&title), &left, t.tag_timer, action)
+                }));
+            }
+            _ => {}
+        }
+        let lines = tool.run(rest, self.tools);
+        items.extend(lines.into_iter().map(|line| self.line(line)));
+        items
+    }
+
+    fn line(&self, line: Line) -> Item {
+        let t = self.texts;
+        let (tag, action) = match line.act {
+            Act::Copy(text) => (t.tag_copy, Action::Copy(text.into_bytes())),
+            Act::CopySecret(text) => (t.tag_copy, Action::CopySecret(text)),
+            Act::Fill(text) => (t.tag_tool, Action::Fill(text)),
+            Act::Timer(seconds, label) => (t.tag_timer, Action::Timer(seconds, label)),
+        };
+        Item {
+            icon: line.swatch.map(IconKey::Color),
+            ..self.message(
+                &one_line(&line.title),
+                &one_line(&line.subtitle),
+                tag,
+                action,
+            )
+        }
+    }
+
+    fn pages(&self, query: &str, limit: usize) -> Vec<Item> {
+        if query.chars().count() < MIN_PAGE_QUERY
+            || self.config.disabled_tools.iter().any(|id| id == "settings")
+        {
+            return Vec::new();
+        }
+        let t = self.texts;
+        volt_tools::settings::search(query, t.lang, limit)
+            .into_iter()
+            .map(|p| self.message(p.name, "", t.tag_setting, Action::SettingsPage(p.target)))
+            .collect()
     }
 
     fn message(&self, title: &str, subtitle: &str, tag: &'static str, action: Action) -> Item {
@@ -347,7 +533,7 @@ impl Sources<'_> {
 
     fn apps_and_commands(&self, query: &str) -> Vec<(f64, Item)> {
         let mut fuzzy = Fuzzy::new(query);
-        let mut found = self.named_like(|name| fuzzy.score(name));
+        let mut found = self.named_like(query, |name| fuzzy.score(name));
         for command in SystemCommand::ALL {
             let known = |i: &(f64, Item)| i.1.action == Action::System(command);
             if let Some(name) = command.synonyms().iter().find(|n| fuzzy.begins(n))
@@ -382,19 +568,28 @@ impl Sources<'_> {
         found
     }
 
-    fn named_like(&self, mut score: impl FnMut(&str) -> Option<u32>) -> Vec<(f64, Item)> {
+    /// Dans un long nom de commande, des lettres éparses se trouvent toujours : il faut y
+    /// taper des débuts de mots.
+    fn named_like(
+        &self,
+        query: &str,
+        mut score: impl FnMut(&str) -> Option<u32>,
+    ) -> Vec<(f64, Item)> {
         let mut ranked = Vec::new();
         for app in self.apps {
             if let Some(score) = score(&app.name) {
                 let action = Action::Launch(app.clone());
                 let icon = Some(IconKey::App(app.clone()));
-                ranked.push(self.named(score, &app.name, self.texts.tag_app, action, icon));
+                let mut found = self.named(score, &app.name, self.texts.tag_app, action, icon);
+                found.1.hints = self.texts.hints_app;
+                ranked.push(found);
             }
         }
         for command in SystemCommand::ALL {
             let best = command
                 .names()
                 .into_iter()
+                .filter(|n| !is_long(n) || begins_words(n, query))
                 .filter_map(|n| score(n).map(|s| (s, n)))
                 .max_by_key(|(s, _)| *s);
             ranked.extend(best.map(|(score, name)| self.command(score, name, command)));
@@ -480,6 +675,19 @@ mod tests {
     use super::*;
     use volt_core::lang::Lang;
 
+    fn tools() -> Context {
+        Context {
+            lang: Lang::Fr,
+            now: jiff::Zoned::default(),
+            seed: [7; 32],
+        }
+    }
+
+    const NOTHING: Live = Live {
+        first: Vec::new(),
+        more: Vec::new(),
+    };
+
     fn run(input: &str, usage: &Usage) -> Vec<Item> {
         let app = |name: &str| App {
             name: name.into(),
@@ -511,6 +719,9 @@ mod tests {
                 excerpt: "…fin de mois…".into(),
             }],
             history: None,
+            live: &NOTHING,
+            timers: &[],
+            tools: &tools(),
             texts: Lang::Fr.texts(),
             now: 1_000,
         }
@@ -549,6 +760,9 @@ mod tests {
             let source = Sources {
                 apps: &[app("Paint"), app("Notepad")],
                 history: None,
+                live: &NOTHING,
+                timers: &[],
+                tools: &tools(),
                 config: &Config::default(),
                 usage: &Usage::default(),
                 files: &[FileHit {
@@ -581,6 +795,9 @@ mod tests {
                 files: &[],
                 passages: &[],
                 history: None,
+                live: &NOTHING,
+                timers: &[],
+                tools: &tools(),
                 texts,
                 now: 0,
             };
@@ -659,6 +876,9 @@ mod tests {
                 files: &[],
                 passages: &[],
                 history,
+                live: &NOTHING,
+                timers: &[],
+                tools: &tools(),
                 texts,
                 now: 5 * 3600 + 120,
             }
@@ -699,5 +919,44 @@ mod tests {
                 Action::System(SystemCommand::Restart)
             );
         }
+    }
+
+    #[test]
+    fn extensions_answer_before_everything_else() {
+        let u = Usage::default();
+        let first = |q: &str| run(q, &u).remove(0);
+        assert_eq!(first("base 255").title, "255");
+        assert_eq!(first("#ff8800").icon, Some(IconKey::Color(0xFF8800)));
+        assert_eq!(first("> dir").action, Action::Shell("dir".into()));
+        assert_eq!(first("volume 40 %").action, Action::Volume(40));
+        assert!(matches!(first("mdp").action, Action::CopySecret(_)));
+        assert_eq!(
+            first("minuteur 1 thé").action,
+            Action::Timer(60, "thé".into())
+        );
+        assert_eq!(
+            first("bluetooth").action,
+            Action::SettingsPage("ms-settings:bluetooth")
+        );
+        assert_eq!(
+            first("example.com").action,
+            Action::OpenUrl("https://example.com".into())
+        );
+        assert!(matches!(first("so rust").action, Action::OpenUrl(_)));
+        // Un mot-clé ordinaire dans une phrase ne gêne pas.
+        assert_eq!(run("de quoi", &u)[0].tag, Lang::Fr.texts().tag_file);
+    }
+
+    #[test]
+    fn help_lists_every_extension_and_fills_the_bar() {
+        let help = run("?", &Usage::default());
+        assert!(help.len() > volt_tools::TOOLS.len() + 40);
+        assert_eq!(help[0].action, Action::Fill("fen ".into()));
+        let alone = run("emoji", &Usage::default());
+        assert!(
+            alone
+                .iter()
+                .any(|i| i.action == Action::Fill("emoji ".into()))
+        );
     }
 }

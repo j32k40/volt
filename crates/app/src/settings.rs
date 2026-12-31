@@ -46,6 +46,8 @@ pub fn open(
     ui.set_texts(lines.join("\n").into());
     ui.set_clipboard(config.clipboard_history);
     ui.set_images(config.read_images);
+    ui.set_quiet(config.quiet_in_full_screen);
+    ui.set_tools(config.disabled_tools.join(", ").into());
     let folders: Rc<VecModel<SharedString>> = Rc::new(
         config
             .content_folders
@@ -140,8 +142,23 @@ fn read(ui: &Settings, t: &Texts) -> Result<Config, String> {
         text_shortcuts: text_shortcuts(&ui.get_texts(), t)?,
         clipboard_history: ui.get_clipboard(),
         read_images: ui.get_images(),
+        quiet_in_full_screen: ui.get_quiet(),
+        disabled_tools: disabled_tools(&ui.get_tools(), t)?,
         content_folders: ui.get_folders().iter().map(String::from).collect(),
     })
+}
+
+fn disabled_tools(text: &str, t: &Texts) -> Result<Vec<String>, String> {
+    let ids = text.split(',').map(str::trim).filter(|id| !id.is_empty());
+    ids.map(|id| {
+        let known = volt_tools::TOOLS
+            .iter()
+            .find(|tool| tool.id.eq_ignore_ascii_case(id));
+        known
+            .map(|tool| tool.id.to_owned())
+            .ok_or_else(|| format!("{} {id}", t.set_tools_bad))
+    })
+    .collect()
 }
 
 fn shortcuts(text: &str, t: &Texts) -> Result<Vec<WebShortcut>, String> {
@@ -200,6 +217,9 @@ fn texts(t: &Texts) -> SettingsTexts {
         clipboard_help: t.set_clipboard_help.into(),
         images: t.set_images.into(),
         images_help: t.set_images_help.into(),
+        tools: t.set_tools.into(),
+        tools_help: t.set_tools_help.into(),
+        quiet: t.set_quiet.into(),
         folders: t.set_folders.into(),
         folders_help: t.set_folders_help.into(),
         add: t.add_folder.into(),

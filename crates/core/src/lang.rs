@@ -17,7 +17,7 @@ macro_rules! texts {
 }
 
 texts! {
-    placeholder: "Applis, fichiers, calculs, web…", "Apps, files, math, web…";
+    placeholder: "Applis, fichiers, calculs, web…   ? pour l’aide", "Apps, files, math, web…   ? for help";
     tag_app: "Appli", "App";
     tag_file: "Fichier", "File";
     tag_program: "Programme", "Program";
@@ -46,6 +46,32 @@ texts! {
     image_too_big: "Cette image est trop grande. Capturez une zone plus petite.", "This image is too large. Capture a smaller area.";
     image_slow: "La lecture de cette image a pris trop de temps.", "Reading this image took too long.";
     image_no_ocr: "Windows n’a aucune langue de reconnaissance de texte. Ajoutez-en une dans Paramètres > Heure et langue.", "Windows has no text recognition language. Add one in Settings > Time & language.";
+    tag_open: "Ouvrir", "Open";
+    tag_window: "Fenêtre", "Window";
+    tag_bookmark: "Favori", "Bookmark";
+    tag_game: "Jeu", "Game";
+    tag_setting: "Réglage", "Setting";
+    tag_run: "Exécuter", "Run";
+    tag_timer: "Minuteur", "Timer";
+    tag_tool: "Extension", "Extension";
+    open_address: "Ouvrir", "Open";
+    trash_hint: "Les fichiers seront supprimés définitivement", "The files will be permanently deleted";
+    stop_program: "Arrêter", "Stop";
+    running: "en cours", "running";
+    cancel_timer: "Annuler le minuteur", "Cancel the timer";
+    timer_left: "Reste", "Time left";
+    timer_done: "Minuteur :", "Timer:";
+    run_command: "Exécuter dans une invite de commandes", "Run in a command prompt";
+    connect_to: "Se connecter à", "Connect to";
+    set_volume: "Régler le son à", "Set the volume to";
+    volume_now: "Son actuel", "Current volume";
+    web_shortcut: "Recherche web", "Web search";
+    hints_app: "Entrée : ouvrir    Ctrl+Maj+Entrée : ouvrir en administrateur", "Enter: open    Ctrl+Shift+Enter: open as administrator";
+    hints_window: "Entrée : y aller    Ctrl+Suppr : fermer la fenêtre", "Enter: switch to it    Ctrl+Delete: close the window";
+    set_tools: "Extensions désactivées", "Disabled extensions";
+    set_tools_help: "Identifiants séparés par des virgules, comme « emoji, kill ». Tapez « ? » dans la barre pour voir toutes les extensions.", "Identifiers separated by commas, such as “emoji, kill”. Type “?” in the bar to see all extensions.";
+    set_tools_bad: "Extension inconnue :", "Unknown extension:";
+    set_quiet: "Ignorer le raccourci quand une appli est en plein écran", "Ignore the shortcut while an app is full screen";
     tag_paste: "Coller", "Paste";
     just_now: "À l’instant", "Just now";
     minutes: "min", "min";

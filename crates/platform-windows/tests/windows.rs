@@ -343,3 +343,48 @@ fn copies_marked_as_private_are_never_seen() {
     copy(b"plus tard").unwrap();
     assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());
 }
+
+#[test]
+fn programs_are_listed_and_stopped() {
+    use volt_platform_windows::tasks;
+    let mut child = std::process::Command::new("ping.exe")
+        .args(["-n", "60", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let all = tasks::programs().unwrap();
+    let pids = all
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("ping.exe"))
+        .map(|(_, pids)| pids.clone())
+        .unwrap();
+    assert!(pids.contains(&child.id()));
+    // Un autre nom : ce numéro a pu être repris par un autre programme.
+    tasks::stop("autre.exe", &[child.id()]).unwrap();
+    assert!(child.try_wait().unwrap().is_none());
+    tasks::stop("ping.exe", &[child.id()]).unwrap();
+    assert!(!child.wait().unwrap().success());
+    tasks::windows();
+}
+
+#[test]
+fn this_computer_has_an_address() {
+    let all = volt_platform_windows::network::addresses().unwrap();
+    assert!(all.iter().any(|(_, ip)| ip.is_ipv4()), "{all:?}");
+}
+
+#[test]
+fn only_known_settings_and_hosts_are_opened() {
+    use volt_platform_windows::shell::{open_settings_page, open_ssh};
+    for target in [
+        "ms-settings:a b",
+        "control:X /y",
+        "https://example.com",
+        "x",
+    ] {
+        assert!(open_settings_page(target).is_err(), "{target}");
+    }
+    for host in ["", "-oProxyCommand=calc", "a b", "a;b"] {
+        assert!(open_ssh(host).is_err(), "{host}");
+    }
+}

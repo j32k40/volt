@@ -281,6 +281,29 @@ fn the_real_app_from_end_to_end() {
     save(bar, "10-ocr");
     close(bar);
 
+    // Extensions : celles qui calculent, puis celles qui interrogent Windows.
+    for (query, name) in [
+        ("?", "11-aide"),
+        ("couleur #ff8800", "12-couleur"),
+        ("emoji coeur", "13-emoji"),
+        ("bluetooth", "14-parametres"),
+        ("fen", "15-fenetres"),
+        ("tuer", "16-programmes"),
+        ("C:\\", "17-dossier"),
+        ("ip", "18-ip"),
+    ] {
+        ask(bar, hotkey, query);
+        std::thread::sleep(Duration::from_millis(500));
+        save(bar, name);
+        close(bar);
+    }
+    ask(bar, hotkey, "base 255");
+    testing::press_hotkey(Hotkey::parse("Ctrl+Shift+C").unwrap()).unwrap();
+    testing::press(VK_RETURN).unwrap();
+    wait("résultat copié", LIMIT, || {
+        (testing::clipboard_text() == "255").then_some(())
+    });
+
     // Noms : disque entier parcouru, puis changements en direct.
     let fresh = volt.dir.join("zorglub-7431.txt");
     std::fs::write(&fresh, "bonjour").unwrap();

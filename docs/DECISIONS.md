@@ -48,3 +48,9 @@ Choix réversibles, tranchés sans demander, avec leur raison.
 | 42 | Texte des images lu par le moteur OCR de Windows (`Windows.Media.Ocr`). | Local, déjà installé, langues de l'utilisateur, rien à livrer. Un moteur embarqué ajouterait des dizaines de Mo de modèles. Contrepartie : une langue sans module OCR n'est pas lue. |
 | 43 | Images lues après tous les autres documents, par défaut dans les dossiers choisis. | Une image demande environ une seconde. Aucun dossier n'est choisi au départ, et un réglage suffit pour s'en passer. |
 | 44 | La commande « ocr » lit l'image copiée plutôt que de capturer l'écran elle-même. | Windows sait déjà capturer une zone (`Windows+Maj+S`) : Volt n'a pas à lire l'écran. |
+| 45 | Extensions intégrées à Volt, appelées par un mot-clé, et non un magasin d'extensions. | Chacune est relue, traduite et sans réseau. Un magasin ferait exécuter du code inconnu avec les droits de l'utilisateur. |
+| 46 | « > commande » donne à `cmd.exe` ce que l'utilisateur a tapé, et rien d'autre. | C'est la seule ligne de commande libre de Volt. Aucun nom de fichier, favori ou texte copié ne peut y entrer. |
+| 47 | Mots de passe tirés du hasard de Windows, et copiés avec les marques qui les écartent des historiques. | Windows, Volt et les autres gestionnaires respectent ces marques. |
+| 48 | Une commande au nom long n'est trouvée que par des débuts de mots. | Des lettres éparses se trouvent toujours dans « Turn off the screen », qui passait devant « notes.txt ». |
+| 49 | Les favoris des navigateurs sont lus à la demande, et jamais enregistrés par Volt. | L'extension « bookmarks » se désactive dans les réglages. |
+| 50 | Recherche par le sens seulement quand l'utilisateur la demande, jamais à chaque frappe. | Le modèle occupe de la mémoire et du processeur : rien n'est chargé tant qu'on ne s'en sert pas. |

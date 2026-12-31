@@ -2,6 +2,7 @@
 //! icônes, la liste des applis, les lancements et le contenu ont chacun le leur.
 
 use crate::content::{Content, Wanted};
+use crate::live::Tools;
 use crate::names::Names;
 use crate::storage::Storage;
 use std::collections::HashMap;
@@ -9,7 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use volt::engine::{Action, FILE_CANDIDATES, FileHit, IconKey, Item, Passage, Sources};
+use volt::engine::{
+    Action, FILE_CANDIDATES, FileHit, IconKey, Item, Live, Passage, Running, Sources,
+};
 use volt_core::apps::App;
 use volt_core::config::Config;
 use volt_core::extraction::{Kind, MAX_DOCUMENT};
@@ -18,7 +21,8 @@ use volt_core::lang::Texts;
 use volt_core::usage::Usage;
 use volt_platform_windows::sandbox::{Extractor, Failure, Limits};
 use volt_platform_windows::{
-    Result, apps, clipboard, com::Com, icon, icon::Icon, input, shell, system, typing,
+    Result, apps, clipboard, com::Com, icon, icon::Icon, input, shell, sound, system, tasks,
+    typing, window::Window,
 };
 
 const ICON_SIZE: i32 = 56;
@@ -43,6 +47,9 @@ pub enum Request {
     /// Réponses des autres fils de travail.
     Apps(Vec<App>),
     Passages(u64, Vec<Passage>),
+    Live(u64, Live),
+    /// Ce minuteur arrive à son terme.
+    Rang(u64),
     Used(String),
     /// Texte que l'utilisateur vient de copier, dans n'importe quelle appli.
     Copied(String),
@@ -75,6 +82,8 @@ pub enum Reply {
     Failed(String),
     /// Message à montrer, sans erreur.
     Told(&'static str),
+    /// Fin d'un minuteur.
+    Rang(String),
 }
 
 /// Numéro de la dernière frappe : tout travail plus ancien est abandonné.
@@ -169,6 +178,20 @@ pub fn start(
             }
         })?
     };
+    let live = {
+        let (latest, answers) = (latest.clone(), tx.clone());
+        thread("volt-live", move |queries: Receiver<Query>| {
+            let mut tools = Tools::new();
+            for (n, text, disabled, texts) in queries {
+                if latest.is(n) {
+                    let found = tools.answer(&text, &disabled, texts);
+                    if !found.first.is_empty() || !found.more.is_empty() {
+                        let _ = answers.send(Request::Live(n, found));
+                    }
+                }
+            }
+        })?
+    };
     let usage = storage.usage();
     let mut worker = Worker {
         storage,
@@ -184,6 +207,9 @@ pub fn start(
         icons,
         shell,
         passages,
+        live,
+        timers: Vec::new(),
+        next_timer: 0,
         last: Search::default(),
         requests: tx.clone(),
         history: None,
@@ -219,6 +245,9 @@ fn thread<T: Send + 'static>(
     Ok(tx)
 }
 
+/// Saisie à soumettre aux extensions, avec celles que l'utilisateur refuse.
+type Query = (u64, String, Vec<String>, &'static Texts);
+
 struct Worker {
     storage: Storage,
     config: Config,
@@ -234,6 +263,9 @@ struct Worker {
     icons: Icons,
     shell: Sender<Errand>,
     passages: Sender<(u64, String)>,
+    live: Sender<Query>,
+    timers: Vec<Running>,
+    next_timer: u64,
     last: Search,
     requests: Sender<Request>,
     /// Historique du presse-papiers et son suivi, absents s'il est désactivé.
@@ -250,6 +282,9 @@ struct Search {
     text: String,
     files: Vec<FileHit>,
     passages: Vec<Passage>,
+    live: Live,
+    /// Même tirage tant que la saisie ne change pas.
+    seed: [u8; 32],
 }
 
 impl Worker {
@@ -268,6 +303,8 @@ impl Worker {
                 }
             }
             Request::Run(Action::ReadImage) => self.read_image(),
+            Request::Run(Action::Timer(seconds, label)) => self.start_timer(seconds, label),
+            Request::Run(Action::CancelTimer(id)) => self.timers.retain(|t| t.id != id),
             Request::Run(action) => self.run(action),
             Request::Configure(config, texts) => self.configure(*config, texts),
             Request::Reread => self.names.reread(),
@@ -281,6 +318,20 @@ impl Worker {
                 if self.last.n == n {
                     self.last.passages = passages;
                     self.refine();
+                }
+            }
+            Request::Live(n, live) => {
+                if self.last.n == n {
+                    self.last.live = live;
+                    self.refine();
+                }
+            }
+            Request::Rang(id) => {
+                if let Some(at) = self.timers.iter().position(|t| t.id == id) {
+                    let timer = self.timers.remove(at);
+                    system::beep();
+                    let text = format!("{} {}", self.texts.timer_done, timer.label);
+                    (self.reply)(Reply::Rang(text));
                 }
             }
             Request::Used(id) => {
@@ -305,6 +356,26 @@ impl Worker {
                     self.refine();
                 }
             }
+        }
+    }
+
+    /// Chaque minuteur dort sur son propre fil : rien ne se réveille entre-temps.
+    fn start_timer(&mut self, seconds: u32, label: String) {
+        let id = self.next_timer;
+        self.next_timer += 1;
+        let requests = self.requests.clone();
+        let wait = move || {
+            std::thread::sleep(Duration::from_secs(seconds.into()));
+            let _ = requests.send(Request::Rang(id));
+        };
+        let thread = std::thread::Builder::new().name("volt-timer".into());
+        match thread.stack_size(64 << 10).spawn(wait) {
+            Ok(_) => self.timers.push(Running {
+                id,
+                label,
+                due: now() + u64::from(seconds),
+            }),
+            Err(e) => (self.reply)(Reply::Failed(e.to_string())),
         }
     }
 
@@ -409,9 +480,15 @@ impl Worker {
             text,
             files,
             passages: Vec::new(),
+            live: Live::default(),
+            seed: seed(),
         };
         self.answer(false);
         let text = &self.last.text;
+        if !text.trim().is_empty() {
+            let disabled = self.config.disabled_tools.clone();
+            let _ = self.live.send((n, text.clone(), disabled, self.texts));
+        }
         if text.trim().chars().count() >= MIN_CONTENT_QUERY {
             let _ = self.passages.send((n, text.clone()));
         }
@@ -430,7 +507,14 @@ impl Worker {
             text,
             files,
             passages,
+            live,
+            seed,
         } = &self.last;
+        let tools = volt_tools::Context {
+            lang: self.texts.lang,
+            now: jiff::Zoned::now(),
+            seed: *seed,
+        };
         let items = Sources {
             apps: &self.apps,
             config: &self.config,
@@ -438,6 +522,9 @@ impl Worker {
             files,
             passages,
             history: self.history.as_ref(),
+            live,
+            timers: &self.timers,
+            tools: &tools,
             texts: self.texts,
             now: now(),
         }
@@ -564,6 +651,14 @@ fn load_icon(key: &IconKey) -> Result<Icon> {
         IconKey::Program(path) => icon::of_program(path, ICON_SIZE),
         IconKey::Type(extension) => icon::of_type(extension),
         IconKey::Folder => icon::of_folder(),
+        IconKey::Color(color) => {
+            const SIDE: u32 = 28;
+            let [_, r, g, b] = color.to_be_bytes();
+            Ok(Icon {
+                size: SIDE,
+                rgba: [r, g, b, 255].repeat((SIDE * SIDE) as usize),
+            })
+        }
     }
 }
 
@@ -579,13 +674,37 @@ fn execute(action: &Action) -> Result<()> {
             input::paste()
         }
         Action::System(command) => system::run(*command),
+        Action::CopySecret(text) => clipboard::copy_secret(text),
+        Action::LaunchAsAdmin(app) => apps::launch_as_admin(app),
+        Action::OpenAsAdmin(path) => shell::open_path_as_admin(path),
+        Action::SettingsPage(target) => shell::open_settings_page(target),
+        Action::Switch(window) => {
+            tasks::switch_to(Window::from_raw(*window));
+            Ok(())
+        }
+        Action::CloseWindow(window) => tasks::close(Window::from_raw(*window)),
+        Action::Stop(program, pids) => tasks::stop(program, pids),
+        Action::Volume(level) => sound::set_volume(*level),
+        Action::Shell(command) => shell::run_typed_command(command),
+        Action::Ssh(host) => shell::open_ssh(host),
+        Action::Game(id) => shell::open_steam_game(*id),
         // Traitées par la barre ou par le fil de travail.
         Action::ReadImage
         | Action::Browse
         | Action::ClearHistory
         | Action::Settings
+        | Action::Fill(_)
+        | Action::Timer(..)
+        | Action::CancelTimer(_)
         | Action::Nothing => Ok(()),
     }
+}
+
+/// Hasard de Windows. Sans lui, un mot de passe serait devinable : mieux vaut s'arrêter.
+fn seed() -> [u8; 32] {
+    let mut seed = [0; 32];
+    getrandom::fill(&mut seed).expect("Windows ne donne plus de hasard");
+    seed
 }
 
 fn now() -> u64 {

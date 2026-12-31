@@ -6,6 +6,8 @@ mod bar;
 #[cfg(windows)]
 mod content;
 #[cfg(windows)]
+mod live;
+#[cfg(windows)]
 mod names;
 #[cfg(windows)]
 mod settings;

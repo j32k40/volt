@@ -12,6 +12,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 use volt::confirm::{self, Answer, Pending};
 use volt::engine::{Action, BROWSE_QUERY, Item};
+use volt_core::commands::SystemCommand;
 use volt_core::config::{Config, Language, Theme as ThemeChoice};
 use volt_core::hotkey::Hotkey;
 use volt_core::lang::{Lang, Texts};
@@ -38,7 +39,11 @@ enum Key {
     Reveal,
     CopyPath,
     Forget,
+    Admin,
 }
+
+/// Saisies gardées en mémoire pour être rappelées avec la flèche du haut.
+const MAX_TYPED: usize = 50;
 
 struct State {
     bar: slint::Weak<Bar>,
@@ -58,6 +63,9 @@ struct State {
     forgetting: Cell<bool>,
     /// Commande en attente d'une seconde validation.
     pending: RefCell<Option<Pending>>,
+    /// Saisies validées depuis le lancement, jamais enregistrées, et rang de celle rappelée.
+    typed: RefCell<Vec<String>>,
+    recalled: Cell<usize>,
     requests: Sender<Request>,
     latest: Latest,
     config: RefCell<Config>,
@@ -128,6 +136,8 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
         early: Cell::new(None),
         forgetting: Cell::new(false),
         pending: RefCell::default(),
+        typed: RefCell::default(),
+        recalled: Cell::new(0),
         requests,
         latest,
         config: RefCell::new(config),
@@ -156,6 +166,10 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
     bar.on_path_copied(move |row| s.key(row, Key::CopyPath));
     let s = state.clone();
     bar.on_forgotten(move |row| s.key(row, Key::Forget));
+    let s = state.clone();
+    bar.on_elevated(move |row| s.key(row, Key::Admin));
+    let s = state.clone();
+    bar.on_recalled(move || s.recall());
     let s = state.clone();
     bar.on_settings_requested(move || s.open_settings());
     // Références faibles : l'icône appartient à `state`, qui ne serait sinon jamais
@@ -239,14 +253,14 @@ impl State {
     fn register(&self, hotkey: Hotkey) -> Result<(), String> {
         let texts = self.texts.get();
         let previous = self.listener.take().is_some();
-        match HotkeyListener::start(hotkey, || on_ui(|s| s.toggle())) {
+        match HotkeyListener::start(hotkey, || on_ui(|s| s.hotkey())) {
             Ok(listener) => {
                 self.listener.replace(Some(listener));
                 Ok(())
             }
             Err(e) => {
                 if previous && let Some(old) = Hotkey::parse(&self.config.borrow().hotkey) {
-                    let old = HotkeyListener::start(old, || on_ui(|s| s.toggle()));
+                    let old = HotkeyListener::start(old, || on_ui(|s| s.hotkey()));
                     self.listener.replace(old.ok());
                 }
                 Err(match e {
@@ -327,6 +341,9 @@ impl State {
             (Key::Reveal, Some(Action::Open(path))) => Action::Reveal(path),
             (Key::CopyPath, Some(Action::Open(path))) => Action::Copy(path),
             (Key::CopyPath, Some(Action::Paste(text))) => Action::Copy(text.into_bytes()),
+            (Key::Admin, Some(Action::Launch(app))) => Action::LaunchAsAdmin(app),
+            (Key::Admin, Some(Action::Open(path))) => Action::OpenAsAdmin(path),
+            (Key::Forget, Some(Action::Switch(window))) => Action::CloseWindow(window),
             (Key::Forget, Some(Action::Paste(text))) => {
                 self.forgetting.set(true);
                 let _ = self.requests.send(Request::Forget(text));
@@ -341,6 +358,38 @@ impl State {
     fn action_at(&self, row: i32) -> Option<Action> {
         let row = usize::try_from(row).ok()?;
         self.items.borrow().get(row).map(|i| i.action.clone())
+    }
+
+    /// Un jeu en plein écran peut garder ce raccourci pour lui, si l'utilisateur le veut.
+    fn hotkey(self: &Rc<Self>) {
+        let quiet = self.config.borrow().quiet_in_full_screen;
+        if self.open.get() || !quiet || !system::is_full_screen() {
+            self.toggle();
+        }
+    }
+
+    /// Rappelle la saisie validée juste avant celle affichée.
+    fn recall(&self) {
+        let typed = self.typed.borrow();
+        let back = self.recalled.get() + 1;
+        if let Some(text) = typed.len().checked_sub(back).map(|at| typed[at].clone()) {
+            drop(typed);
+            self.fill(&text);
+            self.recalled.set(back);
+        }
+    }
+
+    fn remember(&self) {
+        let Some(bar) = self.bar.upgrade() else {
+            return;
+        };
+        let text = String::from(bar.get_query());
+        let mut typed = self.typed.borrow_mut();
+        typed.retain(|t| *t != text);
+        typed.push(text);
+        if typed.len() > MAX_TYPED {
+            typed.remove(0);
+        }
     }
 
     fn toggle(self: &Rc<Self>) {
@@ -438,6 +487,7 @@ impl State {
         self.asked.set(n);
         self.shown.set(n);
         self.early.take();
+        self.recalled.set(0);
         let Some(bar) = self.bar.upgrade() else {
             return;
         };
@@ -509,6 +559,7 @@ impl State {
             }
             Reply::Failed(why) => self.notice(&format!("{} {why}", self.texts.get().failed)),
             Reply::Told(what) => self.notice(what),
+            Reply::Rang(what) => self.notice(&what),
             Reply::Results { .. } | Reply::Icon(..) => {}
         }
     }
@@ -567,12 +618,12 @@ impl State {
         }
     }
 
-    /// Montre l'historique : la suite de la saisie y cherche.
-    fn browse(&self) {
+    /// Remplace la saisie, que l'utilisateur peut continuer.
+    fn fill(&self, text: &str) {
         if let Some(bar) = self.bar.upgrade() {
-            bar.set_query(BROWSE_QUERY.into());
+            bar.set_query(text.into());
             bar.invoke_cursor_to_end();
-            self.search(BROWSE_QUERY);
+            self.search(text);
         }
     }
 
@@ -587,6 +638,7 @@ impl State {
             let texts = self.texts.get();
             let hint = match pending.action {
                 Action::ClearHistory => texts.clear_hint,
+                Action::System(SystemCommand::EmptyTrash) => texts.trash_hint,
                 _ => texts.confirm_hint,
             };
             self.edit_row(row, |data| {
@@ -604,7 +656,9 @@ impl State {
         match action {
             Action::Nothing => return,
             Action::Settings => return self.open_settings(),
-            Action::Browse => return self.browse(),
+            // La suite de la saisie cherche dans l'historique.
+            Action::Browse => return self.fill(BROWSE_QUERY),
+            Action::Fill(text) => return self.fill(&text),
             _ => {}
         }
         if action.needs_confirmation() {
@@ -616,6 +670,7 @@ impl State {
                 Answer::Confirmed => {}
             }
         }
+        self.remember();
         // Fermer d'abord : l'appli lancée peut ainsi prendre le focus.
         self.hide();
         let _ = self.requests.send(Request::Run(action));
