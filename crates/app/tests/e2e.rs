@@ -311,15 +311,29 @@ fn the_real_app_from_end_to_end() {
 }
 
 fn measure_opening(bar: Window, hotkey: Hotkey, when: &str) {
-    let (mut painted, mut shown) = (Vec::new(), Vec::new());
-    for n in 0..200 {
+    let mut times = Vec::new();
+    // La même mesure depuis la 1.0.1, pour comparer les versions. Comme elle s'enchaîne,
+    // chaque appui tombe au même moment du rafraîchissement de l'écran.
+    for _ in 0..100 {
         std::thread::sleep(Duration::from_millis(60));
         let start = Instant::now();
         testing::press_hotkey(hotkey).unwrap();
-        // Une fois sur deux, sans lire l'écran : la lecture elle-même peut attendre
-        // l'image suivante, et s'ajouter au résultat.
+        // Mesure ce que voit l'utilisateur : la couleur réellement à l'écran.
+        wait("barre affichée", LIMIT, || is_painted(bar).then_some(()));
+        times.push(start.elapsed());
+        wait("focus", LIMIT, || bar.has_focus().then_some(()));
+        close(bar);
+    }
+    report(&format!("raccourci → barre visible, {when}"), times);
+
+    // Avec un appui à n'importe quel moment, et une fois sur deux sans lire l'écran : la
+    // lecture attend elle-même l'image suivante, et s'ajoute au résultat.
+    let (mut painted, mut shown, mut composed) = (Vec::new(), Vec::new(), Vec::new());
+    for n in 0..200 {
+        std::thread::sleep(Duration::from_micros(60_000 + n * 7_300 % 16_700));
+        let start = Instant::now();
+        testing::press_hotkey(hotkey).unwrap();
         if n % 2 == 0 {
-            // Mesure ce que voit l'utilisateur : la couleur réellement à l'écran.
             wait("barre affichée", LIMIT, || is_painted(bar).then_some(()));
             painted.push(start.elapsed());
         } else {
@@ -327,12 +341,21 @@ fn measure_opening(bar: Window, hotkey: Hotkey, when: &str) {
                 bar.is_visible().then_some(())
             });
             shown.push(start.elapsed());
+            testing::wait_for_frame().unwrap();
+            composed.push(start.elapsed());
         }
         wait("focus", LIMIT, || bar.has_focus().then_some(()));
         close(bar);
     }
-    report(&format!("raccourci → barre visible, {when}"), painted);
-    report(&format!("raccourci → fenêtre démasquée, {when}"), shown);
+    report(
+        &format!("appui décalé → barre lue à l'écran, {when}"),
+        painted,
+    );
+    report(&format!("appui décalé → fenêtre démasquée, {when}"), shown);
+    report(
+        &format!("appui décalé → image suivante composée, {when}"),
+        composed,
+    );
 
     testing::press_hotkey(hotkey).unwrap();
     wait_until_open(bar);

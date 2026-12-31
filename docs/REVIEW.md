@@ -112,7 +112,7 @@ de nouveau ici, sur le code retenu.
 | P3 | première lettre tapée, cachée par la moyenne du banc | corrigé (1.1) : p95 10 à 13 → 6 à 8 ms ; mesurée à part |
 | P4 | contenu enregistré tous les 200 documents | corrigé (1.1) : après 1 s, puis de plus en plus rarement |
 | P5 | 72 octets par nom, dont 30 évitables | reporté : objectif tenu, et le format du fichier changerait |
-| P6 | lire l'écran pour mesurer peut ajouter une image à la mesure | étalonnage ajouté (1.1), seuil et mesure d'origine inchangés |
+| P6 | lire l'écran pour mesurer peut ajouter une image à la mesure | confirmé (1.1) : une lecture prend 15 ms, écran immobile. Mesure d'origine gardée pour comparer les versions, autres mesures ajoutées à part |
 | P7 | un seul fichier créé agrandit l'index d'un huitième | corrigé (1.1) : 7,7 → 1,9 Mo pour un million de noms |
 | P8 | effacer une arborescence parcourt l'index une fois par dossier | corrigé (1.1) : une fois par lot |
 | P9 | contenu : chaque fichier est ouvert pour lire sa date | écarté : la date du listage peut être en retard, un document modifié serait manqué |
