@@ -12,11 +12,13 @@ use volt_ui::{Settings, SettingsTexts};
 const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
 const LANGUAGES: [Language; 3] = [Language::System, Language::Fr, Language::En];
 
-/// `save` reçoit des réglages déjà vérifiés, et peut renvoyer un message d'erreur.
+/// `fast` indique si le service NTFS est installé. `save` reçoit des réglages déjà
+/// vérifiés et l'état voulu du service, et peut renvoyer un message d'erreur.
 pub fn open(
     config: &Config,
+    fast: bool,
     t: &'static Texts,
-    save: impl Fn(Config) -> Result<(), String> + 'static,
+    save: impl Fn(Config, bool) -> Result<(), String> + 'static,
 ) -> Result<Settings, PlatformError> {
     let ui = Settings::new()?;
     ui.set_t(texts(t));
@@ -24,6 +26,7 @@ pub fn open(
     ui.set_theme(position(&THEMES, &config.theme));
     ui.set_language(position(&LANGUAGES, &config.language));
     ui.set_startup(config.start_with_windows);
+    ui.set_fast(fast);
     ui.set_engine(config.search_engine.as_str().into());
     let lines: Vec<String> = config
         .web_shortcuts
@@ -67,10 +70,9 @@ pub fn open(
         }
     });
     let weak = ui.as_weak();
-    let base = config.clone();
     ui.on_saved(move || {
         let Some(ui) = weak.upgrade() else { return };
-        match read(&ui, &base, t).and_then(&save) {
+        match read(&ui, t).and_then(|c| save(c, ui.get_fast())) {
             Ok(()) => {
                 let _ = ui.hide();
             }
@@ -89,7 +91,7 @@ fn choice<T: Copy>(all: &[T], index: i32) -> T {
     all[usize::try_from(index).unwrap_or(0).min(all.len() - 1)]
 }
 
-fn read(ui: &Settings, base: &Config, t: &Texts) -> Result<Config, String> {
+fn read(ui: &Settings, t: &Texts) -> Result<Config, String> {
     let hotkey = Hotkey::parse(&ui.get_hotkey()).ok_or(t.set_hotkey_bad)?;
     let engine = ui.get_engine().trim().to_owned();
     if !is_valid_template(&engine) {
@@ -103,7 +105,6 @@ fn read(ui: &Settings, base: &Config, t: &Texts) -> Result<Config, String> {
         search_engine: engine,
         web_shortcuts: shortcuts(&ui.get_shortcuts(), t)?,
         content_folders: ui.get_folders().iter().map(String::from).collect(),
-        ..base.clone()
     })
 }
 
@@ -139,6 +140,8 @@ fn texts(t: &Texts) -> SettingsTexts {
         light: t.theme_light.into(),
         dark: t.theme_dark.into(),
         startup: t.set_startup.into(),
+        fast: t.set_fast.into(),
+        fast_help: t.set_fast_help.into(),
         engine: t.set_engine.into(),
         engine_help: t.set_engine_help.into(),
         shortcuts: t.set_shortcuts.into(),

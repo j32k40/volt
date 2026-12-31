@@ -10,7 +10,10 @@ mod handle;
 pub mod hotkey;
 pub mod icon;
 pub mod instance;
+pub mod ntfs;
+pub mod pipe;
 pub mod sandbox;
+pub mod service;
 pub mod shell;
 pub mod system;
 #[cfg(feature = "testing")]

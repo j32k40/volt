@@ -42,6 +42,8 @@ texts! {
     theme_light: "Clair", "Light";
     theme_dark: "Sombre", "Dark";
     set_startup: "Lancer Volt à l’ouverture de session", "Start Volt when I sign in";
+    set_fast: "Indexation rapide NTFS (tous les utilisateurs de ce PC)", "Fast NTFS indexing (all users of this PC)";
+    set_fast_help: "Installe un petit service Windows qui lit la liste des fichiers du disque. Windows demandera votre accord. Volt n’affiche que les noms auxquels vous avez accès.", "Installs a small Windows service that reads the list of files on the disk. Windows will ask for your approval. Volt only shows names you have access to.";
     set_engine: "Moteur de recherche web", "Web search engine";
     set_engine_help: "Adresse contenant {q} à la place de la recherche", "Address with {q} in place of the search";
     set_engine_bad: "L’adresse doit commencer par https:// et contenir {q} après le nom du site.", "The address must start with https:// and contain {q} after the site name.";

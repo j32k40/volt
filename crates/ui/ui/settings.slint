@@ -10,6 +10,8 @@ export struct SettingsTexts {
     light: string,
     dark: string,
     startup: string,
+    fast: string,
+    fast-help: string,
     engine: string,
     engine-help: string,
     shortcuts: string,
@@ -27,7 +29,7 @@ component Field inherits VerticalLayout {
     in property <string> help;
     spacing: 4px;
     alignment: start;
-    Text { text: root.label; font-size: 13px; font-weight: 600; }
+    if root.label != "": Text { text: root.label; font-size: 13px; font-weight: 600; }
     @children
     if root.help != "": Text { text: root.help; font-size: 12px; opacity: 0.7; wrap: word-wrap; }
 }
@@ -39,6 +41,7 @@ export component Settings inherits Window {
     in-out property <int> theme <=> theme-input.current-index;
     in-out property <int> language <=> language-input.current-index;
     in-out property <bool> startup <=> startup-input.checked;
+    in-out property <bool> fast <=> fast-input.checked;
     in-out property <string> engine <=> engine-input.text;
     in-out property <string> shortcuts <=> shortcuts-input.text;
     in property <[string]> folders;
@@ -86,6 +89,10 @@ export component Settings inherits Window {
                     }
                 }
                 startup-input := CheckBox { text: t.startup; }
+                Field {
+                    help: t.fast-help;
+                    fast-input := CheckBox { text: t.fast; }
+                }
                 Field {
                     label: t.engine;
                     help: t.engine-help;

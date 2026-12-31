@@ -114,7 +114,7 @@ fn read_dir(dir: &Path) -> Vec<Entry> {
     };
     entries
         .flatten()
-        .filter(|e| !is_system_folder(&e.file_name()))
+        .filter(|e| !is_system_folder(e.file_name().as_encoded_bytes()))
         .filter_map(|e| {
             // Sous Windows, ces informations viennent du listage : aucun accès de plus.
             let meta = e.metadata().ok()?;
@@ -127,10 +127,10 @@ fn read_dir(dir: &Path) -> Vec<Entry> {
 }
 
 /// Corbeille et points de restauration : jamais utiles, souvent interdits.
-fn is_system_folder(name: &std::ffi::OsStr) -> bool {
+pub(crate) fn is_system_folder(name: &[u8]) -> bool {
     ["$RECYCLE.BIN", "System Volume Information"]
         .iter()
-        .any(|n| name.eq_ignore_ascii_case(n))
+        .any(|n| name.eq_ignore_ascii_case(n.as_bytes()))
 }
 
 /// Une jonction ou un lien est un nom à trouver, jamais un dossier à suivre : pas

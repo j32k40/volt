@@ -5686,6 +5686,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "volt-service"
+version = "1.0.0"
+dependencies = [
+ "volt-core",
+ "volt-index-names",
+ "volt-platform-windows",
+]
+
+[[package]]
 name = "volt-ui"
 version = "1.0.0"
 dependencies = [

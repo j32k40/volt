@@ -9,7 +9,8 @@ use volt_core::usage::Usage;
 #[derive(Clone)]
 pub struct Storage {
     dir: PathBuf,
-    /// Dossier de l'exécutable, où se trouve aussi `volt-extract.exe`.
+    /// Dossier de l'exécutable, où se trouvent aussi `volt-extract.exe` et
+    /// `volt-service.exe`.
     program: PathBuf,
 }
 
@@ -45,6 +46,10 @@ impl Storage {
 
     pub fn extractor(&self) -> PathBuf {
         self.program.join("volt-extract.exe")
+    }
+
+    pub fn service(&self) -> PathBuf {
+        self.program.join("volt-service.exe")
     }
 
     pub fn save_config(&self, config: &Config) -> io::Result<()> {

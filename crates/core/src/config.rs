@@ -31,7 +31,6 @@ pub struct Config {
     pub theme: Theme,
     pub language: Language,
     pub start_with_windows: bool,
-    pub fast_ntfs: bool,
     pub search_engine: String,
     pub content_folders: Vec<String>,
     pub web_shortcuts: Vec<WebShortcut>,
@@ -44,7 +43,6 @@ impl Default for Config {
             theme: Theme::System,
             language: Language::System,
             start_with_windows: false,
-            fast_ntfs: false,
             search_engine: DEFAULT_ENGINE.into(),
             content_folders: Vec::new(),
             web_shortcuts: vec![

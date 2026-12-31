@@ -1,15 +1,21 @@
 //! Clavier, fenêtres et captures pour les tests de bout en bout. Compilé
 //! uniquement avec la fonction `testing`, jamais dans le produit.
 
+use crate::handle::Handle;
 use crate::window::Window;
 use crate::{Result, wide};
 use volt_core::hotkey::{Hotkey, Key};
-use windows::Win32::Foundation::{E_FAIL, HGLOBAL, HWND, RECT};
+use windows::Win32::Foundation::{E_FAIL, HANDLE, HGLOBAL, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetPixel, ReleaseDC, SRCCOPY,
     SelectObject,
 };
+use windows::Win32::Security::{
+    ImpersonateLoggedOnUser, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, LogonUserW,
+    RevertToSelf,
+};
+use windows::Win32::System::Com::CoCreateGuid;
 use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
@@ -210,4 +216,50 @@ impl Window {
             rgba,
         })
     }
+}
+
+/// Identité d'un compte d'essai sur ce fil, jusqu'à la destruction de la valeur.
+pub struct LoggedOn {
+    _token: Handle,
+    /// Ni Send, ni Sync : l'identité est celle du fil.
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+pub fn log_on(account: &str, password: &str) -> Result<LoggedOn> {
+    let (account, domain, password) = (wide(account)?, wide(".")?, wide(password)?);
+    let mut token = HANDLE::default();
+    // SAFETY: chaînes terminées par un zéro ; le jeton reçu est fermé par `Handle`
+    // et l'identité est rendue par Drop.
+    unsafe {
+        LogonUserW(
+            PCWSTR(account.as_ptr()),
+            PCWSTR(domain.as_ptr()),
+            PCWSTR(password.as_ptr()),
+            LOGON32_LOGON_INTERACTIVE,
+            LOGON32_PROVIDER_DEFAULT,
+            &mut token,
+        )?;
+        let token = Handle(token);
+        ImpersonateLoggedOnUser(token.0)?;
+        Ok(LoggedOn {
+            _token: token,
+            _thread: std::marker::PhantomData,
+        })
+    }
+}
+
+impl Drop for LoggedOn {
+    fn drop(&mut self) {
+        // SAFETY: appel sans argument, sur le fil qui a pris l'identité.
+        if unsafe { RevertToSelf() }.is_err() {
+            std::process::abort();
+        }
+    }
+}
+
+/// Mot de passe d'un compte d'essai, conforme aux règles de complexité.
+pub fn random_password() -> Result<String> {
+    // SAFETY: appel sans pointeur en entrée.
+    let id = unsafe { CoCreateGuid()? };
+    Ok(format!("Aa1!{:08x}{:04x}", id.data1, id.data2))
 }

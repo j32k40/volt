@@ -30,6 +30,9 @@ jobs:
       # L'extracteur doit exister à côté de volt.exe pour le test de bout en bout.
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked -- --nocapture
+      # Installe le service et crée un compte sans droits : machine jetable requise.
+      - name: Essai du service NTFS
+        run: cargo test -p volt-service --locked --test service -- --ignored --nocapture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

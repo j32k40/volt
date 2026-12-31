@@ -5,6 +5,7 @@ use crate::worker::{self, Latest, Reply, Request};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::{Cell, RefCell};
 use std::error::Error;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -16,7 +17,7 @@ use volt_core::lang::{Lang, Texts};
 use volt_platform_windows::hotkey::{HotkeyError, HotkeyListener};
 use volt_platform_windows::icon::Icon;
 use volt_platform_windows::window::{Window, screen_at_cursor};
-use volt_platform_windows::{instance, system};
+use volt_platform_windows::{instance, service, system};
 use volt_ui::slint::{self, ComponentHandle, Model, VecModel};
 use volt_ui::{Bar, ResultItem, Settings, Theme, Tray};
 
@@ -31,6 +32,8 @@ struct State {
     requests: Sender<Request>,
     latest: Latest,
     config: RefCell<Config>,
+    /// Programme du service NTFS optionnel.
+    service: PathBuf,
     texts: Cell<&'static Texts>,
     listener: RefCell<Option<HotkeyListener>>,
     settings: RefCell<Option<Settings>>,
@@ -77,6 +80,7 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
     bar.set_rows(rows.clone().into());
     let tray = Tray::new()?;
 
+    let service = storage.service();
     let latest = Latest::default();
     let requests = worker::start(storage, config.clone(), texts, latest.clone(), |reply| {
         on_ui(move |state| state.receive(reply));
@@ -90,6 +94,7 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
         requests,
         latest,
         config: RefCell::new(config),
+        service,
         texts: Cell::new(texts),
         listener: RefCell::default(),
         settings: RefCell::default(),
@@ -192,10 +197,18 @@ impl State {
             return;
         }
         let state = Rc::downgrade(self);
-        let opened =
-            crate::settings::open(&self.config.borrow(), self.texts.get(), move |config| {
+        let (fast, service) = (service::is_installed(), self.service.clone());
+        let opened = crate::settings::open(
+            &self.config.borrow(),
+            fast,
+            self.texts.get(),
+            move |config, want| {
+                if want != fast {
+                    crate::names::change_service(service.clone(), want);
+                }
                 state.upgrade().map_or(Ok(()), |s| s.configure(config))
-            });
+            },
+        );
         match opened {
             Ok(ui) => {
                 if let Some(window) = native(ui.window()) {

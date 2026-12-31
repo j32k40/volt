@@ -10,6 +10,7 @@
 pub mod scan;
 mod search;
 mod store;
+pub mod volume;
 
 pub use search::Hit;
 pub use store::LoadError;
@@ -54,6 +55,14 @@ fn hash(parent: u32, name: &[u8]) -> u64 {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct IndexFull;
+
+impl std::fmt::Display for IndexFull {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("index plein")
+    }
+}
+
+impl std::error::Error for IndexFull {}
 
 impl NameIndex {
     pub fn new() -> Self {

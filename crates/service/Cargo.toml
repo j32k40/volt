@@ -1,0 +1,18 @@
+[package]
+name = "volt-service"
+description = "Service optionnel : liste les noms d'un disque NTFS, en lecture seule"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+volt-core = { path = "../core" }
+volt-platform-windows = { path = "../platform-windows" }
+
+[target.'cfg(windows)'.dev-dependencies]
+volt-index-names = { path = "../index-names" }
+volt-platform-windows = { path = "../platform-windows", features = ["testing"] }
+
+[lints]
+workspace = true
