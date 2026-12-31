@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use volt::engine::{Action, Item};
 use volt_core::config::{Config, Language, Theme as ThemeChoice};
 use volt_core::hotkey::Hotkey;
@@ -23,6 +23,8 @@ use volt_ui::{Bar, ResultItem, Settings, Theme, Tray};
 
 const BAR_WIDTH: f32 = 680.0;
 pub const INSTANCE: &str = "Volt.Instance";
+/// Personne ne réagit plus vite à ce qui vient de s'afficher.
+const REACTION: Duration = Duration::from_millis(150);
 
 /// Ce qu'une touche fait de la ligne choisie.
 #[derive(Clone, Copy)]
@@ -42,6 +44,8 @@ struct State {
     /// Recherche à laquelle répondent les lignes affichées, et dernière demandée.
     shown: Cell<u64>,
     asked: Cell<u64>,
+    /// Heure de la première réponse à la recherche affichée.
+    shown_at: Cell<Instant>,
     /// Touche pressée avant l'arrivée des résultats qu'elle vise.
     early: Cell<Option<Key>>,
     /// Commande en attente d'une seconde validation.
@@ -109,6 +113,7 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
         rows,
         items: RefCell::default(),
         shown: Cell::new(0),
+        shown_at: Cell::new(Instant::now()),
         asked: Cell::new(0),
         early: Cell::new(None),
         pending: RefCell::default(),
@@ -434,7 +439,10 @@ impl State {
                 refined,
             } if self.latest.is(n) => {
                 self.set_items(&bar, items, &icons, refined);
-                self.shown.set(n);
+                if !refined {
+                    self.shown.set(n);
+                    self.shown_at.set(Instant::now());
+                }
                 if let Some(key) = self.early.take() {
                     self.act(0, key);
                 }
@@ -468,7 +476,9 @@ impl State {
     }
 
     /// `refined` complète la même recherche : la ligne choisie le reste, même si sa
-    /// position change, ainsi que la demande de confirmation.
+    /// position change, ainsi que la demande de confirmation. Mais juste après la
+    /// première réponse, personne n'a encore pu choisir : la première ligne le reste,
+    /// et un document trouvé passe devant la recherche web.
     fn set_items(&self, bar: &Bar, items: Vec<Item>, icons: &[Option<Arc<Icon>>], refined: bool) {
         let rows: Vec<ResultItem> = items
             .iter()
@@ -491,7 +501,10 @@ impl State {
             let old = old.get(chosen)?;
             Some(old.action == item.action && old.tag == item.tag)
         };
-        let current = refined
+        let too_soon = bar.get_current() == 0
+            && self.pending.borrow().is_none()
+            && self.shown_at.get().elapsed() < REACTION;
+        let current = (refined && !too_soon)
             .then(|| items.iter().position(|i| same(i) == Some(true)))
             .flatten();
         self.rows.set_vec(rows);

@@ -33,7 +33,7 @@ pub fn on_change(changed: impl Fn() + Send + 'static) -> Result<()> {
 }
 
 /// Tant que cette valeur existe, `release` est appelé quand l'utilisateur demande
-/// l'éjection du disque qui contient `dir`. Il doit fermer `dir` avant de revenir :
+/// l'éjection du disque qui contient `dir`, ou le retire sans prévenir. Il doit fermer `dir` avant de revenir :
 /// sinon, Windows refuse l'éjection.
 pub(crate) struct Ejectable {
     notification: HDEVNOTIFY,
@@ -159,7 +159,9 @@ unsafe extern "system" fn on_message(
     // SAFETY: pour ces trois événements, Windows donne l'adresse d'un en-tête valide
     // pendant l'appel.
     let kind = unsafe { (*(data.0 as *const DEV_BROADCAST_HDR)).dbch_devicetype };
-    if event == DBT_DEVICEQUERYREMOVE && kind == DBT_DEVTYP_HANDLE {
+    if event != DBT_DEVICEARRIVAL && kind == DBT_DEVTYP_HANDLE {
+        // Éjection demandée, ou disque déjà retiré sans prévenir : la lecture en cours
+        // ne se terminerait alors jamais d'elle-même.
         // SAFETY: ce type d'en-tête annonce une structure DEV_BROADCAST_HANDLE.
         let dir = unsafe { (*(data.0 as *const DEV_BROADCAST_HANDLE)).dbch_handle };
         for (open, release) in &*lock(&OPEN) {

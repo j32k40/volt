@@ -139,6 +139,9 @@ fn wait_for_path(bar: Window, hotkey: Hotkey, query: &str, expected: &Path, limi
             );
             return;
         }
+        if start.elapsed() >= limit {
+            save(bar, "echec");
+        }
         if bar.is_visible() {
             close(bar);
         }
