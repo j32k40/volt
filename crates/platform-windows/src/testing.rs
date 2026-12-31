@@ -36,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, PWSTR};
 
 pub use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VK_1, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_UP,
+    VK_1, VK_B, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_UP,
 };
 
 pub fn press(vk: VIRTUAL_KEY) -> Result<()> {

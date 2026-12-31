@@ -14,6 +14,9 @@ use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThre
 /// Temps laissé à Windows pour rendre le premier plan à l'appli précédente.
 const FOCUS: Duration = Duration::from_secs(1);
 
+/// Marque des frappes de Volt, pour ne pas les prendre pour celles de l'utilisateur.
+pub(crate) const OURS: u32 = u32::from_be_bytes(*b"VOLT");
+
 pub(crate) fn event(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT {
         r#type: INPUT_KEYBOARD,
@@ -77,6 +80,10 @@ pub fn replace(erase: usize, text: &str) -> Result<()> {
                 inputs.push(event(VIRTUAL_KEY(0), *unit, KEYEVENTF_UNICODE | up));
             }
         }
+    }
+    for input in &mut inputs {
+        // `event` ne construit que des entrées de type clavier.
+        input.Anonymous.ki.dwExtraInfo = OURS as usize;
     }
     send(&inputs)
 }

@@ -44,6 +44,8 @@ flowchart LR
 | `volt-watch` (un par disque) | reçoit les changements de Windows |
 | `volt-volumes` | apprend l'arrivée, le départ et l'éjection des disques |
 | `volt-content` | index du contenu, en priorité basse, en pause sur batterie |
+| `volt-clipboard` | apprend chaque copie, si l'historique est activé |
+| `volt-typing` | suit la frappe, s'il y a des raccourcis de texte |
 | `volt-instance` | attend un second lancement ou une demande de fermeture |
 
 Tous attendent un événement : aucun ne se réveille quand il n'y a rien à faire,

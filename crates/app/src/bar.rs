@@ -209,6 +209,8 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
         .name("volt-version".into())
         .spawn(check);
     slint::run_event_loop_until_quit()?;
+    state.latest.next();
+    worker::finish(&state.requests);
     // Rompt les références croisées, pour que chaque ressource soit rendue.
     STATE.take();
     state.listener.take();

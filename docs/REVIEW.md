@@ -161,3 +161,16 @@ Un relecteur indépendant. Aucun constat critique.
 | V14 | moyenne | pavé numérique peut-être lu comme des flèches | paré par la position des touches |
 | V15 | moyenne | AltGr et verrouillage des majuscules en suivi de frappe | à vérifier sous Windows |
 | V16 | basse | une appli bloquée fige la recherche quand on désactive l'historique | corrigé |
+
+## Contrôle des corrections de la v1.2
+
+Un autre relecteur indépendant. V1 et V8 étaient incomplets, V4 avait un effet de bord.
+
+| N° | Gravité | Constat | État |
+| --- | --- | --- | --- |
+| W1 | haute | secrets annoncés encore retenus (« le mot de passe est Soleil2024 », `clientSecret`, colonne « Mot de passe »…) | corrigé, tous ses exemples sont dans les essais |
+| W2 | basse | abréviation remplacée au milieu d'un mot, après une frappe très rapide | corrigé : Volt ignore ses propres frappes |
+| W3 | basse | une longue ligne d'annonces fige la recherche 0,6 s | corrigé : seuls les caractères proches sont lus |
+| W4 | basse | « oublier » demandé juste avant la fermeture peut être perdu | corrigé : la fermeture attend, 3 s au plus |
+| W5 | basse | réglages abîmés : l'enregistrement suivant efface l'historique | corrigé : l'historique existant reste activé |
+| W6 | basse | texte envoyé par un programme lu comme des chiffres | corrigé |

@@ -5,7 +5,7 @@
 //! gardé, en mémoire.
 
 use crate::Result;
-use crate::input::{another_app_is_in_front, is_down, replace};
+use crate::input::{OURS, another_app_is_in_front, is_down, replace};
 use crate::message::MessageWindow;
 use volt_core::snippets::{Expander, TextShortcut, Typed, accented};
 use windows::Win32::Foundation::{HWND, LPARAM};
@@ -132,6 +132,10 @@ impl Keyboard {
     }
 
     fn receive(&mut self, key: RAWKEYBOARD) {
+        // Déjà pris en compte au moment du remplacement.
+        if key.ExtraInformation == OURS {
+            return;
+        }
         let vk = numeric_pad(key);
         let down = u32::from(key.Flags) & RI_KEY_BREAK == 0;
         let modifier = match vk {
@@ -259,6 +263,8 @@ fn numeric_pad(key: RAWKEYBOARD) -> VIRTUAL_KEY {
     let locked = || unsafe { GetKeyState(i32::from(VK_NUMLOCK.0)) & 1 != 0 };
     match found {
         // Les flèches séparées ont la même position, avec cette marque en plus.
+        // Un texte envoyé par un programme met son caractère à la place de la position.
+        _ if key.VKey == VK_PACKET.0 => VK_PACKET,
         Some((_, digit)) if u32::from(key.Flags) & RI_KEY_E0 == 0 && locked() => *digit,
         _ => VIRTUAL_KEY(key.VKey),
     }

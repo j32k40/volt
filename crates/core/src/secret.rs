@@ -42,6 +42,7 @@ const LABELS: &[&str] = &[
     "mdp",
     "mot de passe",
     "motdepasse",
+    "mots de passe",
     "pass",
     "passcode",
     "passphrase",
@@ -57,6 +58,16 @@ const LABELS: &[&str] = &[
     "token",
 ];
 
+/// Ces annonces comptent aussi collées à un autre mot, comme « clientSecret ».
+const GLUED: &[&str] = &[
+    "apikey",
+    "passphrase",
+    "passwd",
+    "password",
+    "secret",
+    "token",
+];
+
 /// Un code à usage unique est souvent copié avec la phrase qui l'annonce.
 const CODE_WORDS: &[&str] = &["code", "otp", "2fa", "pin"];
 
@@ -65,15 +76,17 @@ pub fn looks_secret(text: &str) -> bool {
     let words = || text.split(is_separator).filter(|w| !w.is_empty());
     // Une paire « identifiant, mot de passe », sans rien qui l'annonce.
     let few = words().nth(3).is_none();
+    let alone = words().nth(1).is_none();
     text.contains("PRIVATE KEY")
         || text.to_ascii_lowercase().contains("otpauth://")
         || text.contains("hooks.slack.com/services/")
         || has_labelled(text)
+        || has_login_option(text)
         || has_number(text)
         || words().any(|word| {
             word.split(['/', ':', '@']).any(is_token)
                 || is_random(word)
-                || (few && is_single_secret(word))
+                || (few && is_single_secret(word, if alone { 6 } else { 8 }))
         })
 }
 
@@ -86,37 +99,78 @@ fn is_token(word: &str) -> bool {
         .any(|part| part.len() >= 16 && TOKENS.iter().any(|t| part.starts_with(t)))
 }
 
-/// « Mot de passe : … », même au milieu d'un texte, suivi d'une précision, ou avec la
-/// valeur dans la colonne ou à la ligne suivante.
+/// « Mot de passe : … », même au milieu d'un texte, avec la valeur sur la même ligne ou la
+/// suivante, ou « le mot de passe est … » suivi d'un mot qui n'est pas ordinaire.
 fn has_labelled(text: &str) -> bool {
-    /// Entre l'annonce et « : » : au-delà, c'est une phrase.
-    const NEAR: usize = 30;
-    let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
-    let mut lines = text.lines().map(crate::text::fold).peekable();
+    let lines = text.lines().map(crate::text::fold);
+    let mut lines = lines.filter(|l| !l.trim().is_empty()).peekable();
     while let Some(line) = lines.next() {
-        let next = lines.peek().is_some_and(|next| !next.trim().is_empty());
-        let announced = LABELS.iter().any(|label| {
-            line.match_indices(label).any(|(at, _)| {
-                let after = &line[at + label.len()..];
-                if !edge(line[..at].chars().next_back()) || !edge(after.chars().next()) {
-                    return false;
-                }
-                if after.trim_start_matches(' ').starts_with('\t') {
-                    return !after.trim().is_empty();
-                }
-                match after.split_once([':', '=']) {
-                    Some((between, value)) if between.chars().count() <= NEAR => {
-                        !value.trim().is_empty() || next
-                    }
-                    _ => false,
-                }
+        let next = lines.peek().is_some();
+        let found = |label: &&str| {
+            line.match_indices(*label).any(|(at, _)| {
+                let (before, after) = (&line[..at], &line[at + label.len()..]);
+                announces(label, before, after, next)
             })
-        });
-        if announced {
+        };
+        if LABELS.iter().any(found) {
             return true;
         }
     }
     false
+}
+
+/// `next` dit si une ligne non vide suit.
+fn announces(label: &str, before: &str, after: &str, next: bool) -> bool {
+    /// Entre l'annonce et « : » : au-delà, c'est une phrase. Ne pas lire plus loin garde
+    /// aussi l'analyse rapide sur une très longue ligne.
+    const NEAR: usize = 30;
+    let after = after.strip_prefix('s').unwrap_or(after);
+    if after.starts_with(char::is_alphanumeric) {
+        return false;
+    }
+    let is_mark = |c: char| matches!(c, ':' | '=' | '>' | '\t');
+    if before.ends_with(char::is_alphanumeric) {
+        let after = after.trim_start_matches(['"', '\'', ' ']);
+        return GLUED.contains(&label) && after.starts_with(is_mark);
+    }
+    let near = |count| match after.char_indices().nth(count) {
+        Some((end, _)) => &after[..end],
+        None => after,
+    };
+    if let Some(at) = near(NEAR).find(is_mark) {
+        return next || !after[at + 1..].trim_start().is_empty();
+    }
+    let alone = |s: &str| !s.contains(char::is_alphanumeric);
+    if alone(before) && alone(near(NEAR)) {
+        return next;
+    }
+    // « password tournesol », « --password tournesol », « login zoe password tournesol ».
+    let mut values = near(2 * NEAR).split(is_separator).filter(|w| !w.is_empty());
+    let short = alone(before) && values.clone().nth(2).is_none();
+    let start = before.char_indices().rev().nth(2 * NEAR);
+    let just_before = &before[start.map_or(0, |(at, _)| at)..];
+    let option = before.ends_with("--") || just_before.contains("login ");
+    short || option || values.any(is_unusual)
+}
+
+/// Mot d'au moins quatre caractères qui mêle des lettres à des chiffres ou à des signes.
+fn is_unusual(word: &str) -> bool {
+    let word = word.trim_matches(|c: char| matches!(c, '.' | '!' | '?' | ':'));
+    let odd = |c: char| c.is_numeric() || is_strong_symbol(c);
+    word.chars().count() >= 4 && word.contains(odd) && word.contains(char::is_alphabetic)
+}
+
+fn is_strong_symbol(c: char) -> bool {
+    "!#$%&*+=?@^~§£".contains(c)
+}
+
+/// « curl -u nom:secret ».
+fn has_login_option(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    words.any(|w| matches!(w, "-u" | "--user"))
+        && words
+            .next()
+            .is_some_and(|w| w.contains(':') && !w.contains("://"))
 }
 
 /// Code à usage unique, carte bancaire ou clé de récupération de Windows.
@@ -136,7 +190,7 @@ fn has_number(text: &str) -> bool {
                 let groups: Vec<&str> = run.split(is_gap).filter(|g| !g.is_empty()).collect();
                 let sizes: Vec<usize> = groups.iter().map(|g| g.len()).collect();
                 let code = announced
-                    && (sizes.iter().any(|n| (6..=8).contains(n))
+                    && (sizes.iter().any(|n| (4..=8).contains(n))
                         || sizes.windows(2).any(|w| w == [3, 3]));
                 let recovery = sizes.windows(6).any(|w| w == [6; 6]);
                 let card = |shape: &[usize]| {
@@ -179,21 +233,16 @@ fn is_random(word: &str) -> bool {
     }
     let word = word.trim_matches(|c: char| matches!(c, '.' | '!' | '?' | ':'));
     let has = |kind: fn(char) -> bool| word.chars().any(kind);
-    let symbol = has(|c| {
-        matches!(
-            c,
-            '!' | '#' | '$' | '%' | '&' | '*' | '+' | '=' | '?' | '@' | '^' | '~' | '§' | '£'
-        )
-    });
+    let symbol = has(is_strong_symbol);
     let mixed = has(char::is_lowercase) && has(char::is_uppercase) && has(char::is_numeric);
     let joined = word.chars().filter(char::is_ascii_alphanumeric).count();
     (word.chars().count() >= 8 && mixed && symbol) || (joined >= 32 && letters_and_digits(word))
 }
 
 /// Mot copié seul ou presque : lettres et chiffres mêlés, ou trois genres de caractères.
-fn is_single_secret(word: &str) -> bool {
+fn is_single_secret(word: &str, shortest: usize) -> bool {
     let len = word.chars().count();
-    if !(8..=256).contains(&len) || word.contains("://") || is_path(word) || is_email(word) {
+    if !(shortest..=256).contains(&len) || word.contains("://") || is_path(word) || is_email(word) {
         return false;
     }
     let has = |kind: fn(char) -> bool| word.chars().any(kind);
@@ -288,9 +337,38 @@ mod tests {
             "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXX",
             "4970 1000 0000 0154 12/27 123",
             "4970\u{a0}1000\u{a0}0000\u{a0}0154",
+            "Le mot de passe est Soleil2024",
+            "Voici le mot de passe du wifi Soleil2024 pour demain",
+            "Mot de passe\ntournesol",
+            "Password\n\nhunter2",
+            "Mots de passe : tournesol, azerty",
+            "passwords: tournesol",
+            "<password>tournesol</password>",
+            "\"clientSecret\": \"tournesol\"",
+            "userPassword: tournesol",
+            "mysql -u root --password tournesol",
+            "curl -u zoe:tournesol https://example.com/",
+            "machine example.com login zoe password tournesol",
+            "password hunter2",
+            "mdp tournesol",
+            "hunter2",
+            "azerty1",
+            "Code d'accès : 4821A",
+            "Votre code est 4821",
         ] {
             assert!(looks_secret(secret), "{secret}");
         }
+    }
+
+    #[test]
+    fn a_long_line_of_labels_is_read_quickly() {
+        let start = std::time::Instant::now();
+        for word in ["pin ", "mdp, ", "pass "] {
+            looks_secret(&word.repeat(100_000 / word.len()));
+            looks_secret(&"xsecret".repeat(100_000 / 7));
+        }
+        // Large, pour une machine lente : l'ancienne analyse prenait plusieurs secondes.
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]
@@ -315,6 +393,10 @@ mod tests {
             "Le rapport de 2024 est dans Rapport_2024.pdf, à relire",
             "fn main() { println!(\"Bonjour\"); } // exemple numéro 12",
             "Réunion salle 204, étage 3, le 12/05/2025 à 14:30",
+            "J'ai oublié mon mot de passe, peux-tu m'aider ?",
+            "Il passe par Lyon, et les passagers attendent.",
+            "Une épingle (pin en anglais) tient le papier.",
+            "B2",
         ] {
             assert!(!looks_secret(text), "{text}");
         }

@@ -44,6 +44,17 @@ pub enum Request {
     Copied(String),
     /// Retirer ce texte de l'historique.
     Forget(String),
+    /// Volt se ferme : répondre quand tout ce qui précède est fait.
+    Quit(Sender<()>),
+}
+
+/// Laisse finir ce qui a déjà été demandé, comme oublier un texte de l'historique.
+pub fn finish(requests: &Sender<Request>) {
+    const LIMIT: Duration = Duration::from_secs(3);
+    let (tx, rx) = channel();
+    if requests.send(Request::Quit(tx)).is_ok() {
+        let _ = rx.recv_timeout(LIMIT);
+    }
 }
 
 pub enum Reply {
@@ -282,6 +293,7 @@ impl Worker {
                     let _ = self.save_history();
                 }
             }
+            Request::Quit(done) => drop(done.send(())),
             Request::Forget(text) => {
                 if let Some(history) = &mut self.history {
                     history.forget(&text);
@@ -346,7 +358,10 @@ impl Worker {
             self.history = None;
             self.report(self.storage.delete_history());
         } else if self.clipboard.is_none() {
-            self.history = Some(self.storage.history());
+            match self.storage.history() {
+                Ok(history) => self.history = Some(history),
+                Err(e) => return self.report(Err(e)),
+            }
             self.forget_old();
             let requests = self.requests.clone();
             let copied = move |text| drop(requests.send(Request::Copied(text)));

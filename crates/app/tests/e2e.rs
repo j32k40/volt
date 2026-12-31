@@ -356,6 +356,18 @@ fn text_shortcut_then_history(bar: Window, hotkey: Hotkey, dir: &Path) {
     keys("A C");
     assert_eq!(written(), "Cordialement,\nZoé! ok");
 
+    // Des lettres tapées avant le remplacement commencent un mot : pas d'abréviation au
+    // milieu. Maj est tenue, donc Volt attend.
+    testing::press(testing::VK_END).unwrap();
+    keys("A");
+    testing::press_letters("cdt").unwrap();
+    testing::press_together(&[testing::VK_SHIFT, testing::VK_1, testing::VK_B]).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    testing::press_letters("cdt ").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    keys("A C");
+    assert_eq!(written(), "Cordialement,\nZoé!Bcdt ");
+
     clipboard::copy("Rendez-vous à la gare du Nord".as_bytes()).unwrap();
     std::thread::sleep(Duration::from_millis(500));
     clipboard::copy(b"autre chose").unwrap();

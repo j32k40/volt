@@ -1,6 +1,6 @@
 # Modèle de menace
 
-Version couverte : v1.1. À relire avant chaque version (voir ROADMAP.md).
+Version couverte : v1.2. À relire avant chaque version (voir ROADMAP.md).
 
 Les parades signalées ici sont essayées sous Windows à chaque CI, sauf mention
 contraire dans PROGRESS.md.
@@ -175,11 +175,13 @@ Risque : retenir un mot de passe, ou exposer ce que l'utilisateur a copié.
 - Un texte qui ressemble à un secret est écarté : mot seul mêlant lettres et chiffres,
   jeton d'accès, clé privée, code à usage unique, carte bancaire, « mot de passe : … ».
   Les règles sont volontairement larges, mais ne peuvent pas tout reconnaître.
-- Limite acceptée : un mot de passe fait seulement de mots ordinaires, ou noyé dans un
-  long texte sans rien qui l'annonce, ne se distingue pas du reste. Il se retire par
+- Limite acceptée : un mot de passe fait seulement de mots ordinaires, de moins de six
+  caractères, ou noyé dans un texte sans rien qui l'annonce, ne se distingue pas du reste. Il se retire par
   Ctrl+Suppr, et un échec de l'effacement est signalé.
 - Textes seulement : 200 au plus, 30 jours au plus.
 - Des réglages abîmés n'effacent pas l'historique : seul un refus clairement écrit le fait.
+- À la fermeture, Volt finit d'abord d'effacer ce qui vient d'être demandé, 3 secondes au
+  plus.
 - Fichier chiffré par Windows pour ce compte (DPAPI), dans le dossier réservé à
   l'utilisateur. Un programme déjà actif sous ce compte peut le déchiffrer, comme il peut
   lire le presse-papiers lui-même (T3).

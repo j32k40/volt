@@ -73,6 +73,16 @@ impl Storage {
     /// Le booléen dit si des réglages illisibles ont été écartés. Leur fichier est alors
     /// gardé sous `settings.invalid.toml`.
     pub fn config(&self) -> (Config, bool) {
+        let (mut config, dropped) = self.read_config();
+        // L'historique n'existe que si l'utilisateur l'a activé. Des réglages abîmés ne
+        // doivent ni l'arrêter, ni le faire effacer au prochain enregistrement.
+        if self.dir.join(HISTORY).exists() && !self.refuses_history() {
+            config.clipboard_history = true;
+        }
+        (config, dropped)
+    }
+
+    fn read_config(&self) -> (Config, bool) {
         let path = self.dir.join("settings.toml");
         let Ok(bytes) = fs::read(&path) else {
             return (Config::first(Lang::from_locale(&system::locale())), false);
@@ -100,12 +110,17 @@ impl Storage {
     }
 
     /// Historique du presse-papiers, vide s'il n'existe pas ou vient d'un autre compte.
-    pub fn history(&self) -> History {
-        fs::read(self.dir.join(HISTORY))
-            .ok()
-            .and_then(|bytes| protect::unprotect(&bytes).ok())
+    /// Échoue si le fichier ne peut pas être lu pour l'instant : le remplacer par un
+    /// historique vide l'effacerait.
+    pub fn history(&self) -> io::Result<History> {
+        let bytes = match fs::read(self.dir.join(HISTORY)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(History::default()),
+            other => other?,
+        };
+        let plain = protect::unprotect(&bytes).ok();
+        Ok(plain
             .and_then(|bytes| History::from_bytes(&bytes))
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     /// Chiffré pour ce compte. Sur un disque sans droits d'accès, rien n'est écrit :
