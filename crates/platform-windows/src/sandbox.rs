@@ -254,7 +254,12 @@ impl Extractor {
         // Rien sur l'utilisateur n'est transmis. Pour un AppContainer, Windows exige
         // LOCALAPPDATA, dont il tire aussi TEMP : cette valeur ne révèle rien, et le
         // processus n'a accès qu'au dossier vide que Windows réserve à ce conteneur.
-        let environment: Vec<u16> = "LOCALAPPDATA=C:\\Windows\0\0".encode_utf16().collect();
+        // Son moteur OCR cherche ses langues d'après le dossier de Windows.
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let environment: Vec<u16> =
+            format!("LOCALAPPDATA={root}\0SystemRoot={root}\0windir={root}\0\0")
+                .encode_utf16()
+                .collect();
         let mut info = PROCESS_INFORMATION::default();
         // SAFETY: `exe` se termine par un zéro et est passé comme programme, sans
         // ligne de commande. Les attributs, et tout ce qu'ils désignent, vivent

@@ -78,8 +78,8 @@ mod windows_ocr {
         transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
         let bitmap = decoder
             .GetSoftwareBitmapTransformedAsync(
-                BitmapPixelFormat::Gray8,
-                BitmapAlphaMode::Ignore,
+                BitmapPixelFormat::Bgra8,
+                BitmapAlphaMode::Premultiplied,
                 &transform,
                 ExifOrientationMode::RespectExifOrientation,
                 ColorManagementMode::DoNotColorManage,

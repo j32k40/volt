@@ -21,6 +21,9 @@ windows = { version = "0.101.0", features = [
     "Storage_Streams",
 ] }
 
+[target.'cfg(windows)'.dev-dependencies]
+volt-platform-windows = { path = "../platform-windows" }
+
 [lints]
 workspace = true
 

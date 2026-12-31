@@ -5643,6 +5643,7 @@ dependencies = [
  "pdf-extract",
  "quick-xml 0.43.0",
  "volt-core",
+ "volt-platform-windows",
  "windows 0.101.0",
  "winresource",
  "zip",
