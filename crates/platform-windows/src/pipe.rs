@@ -20,8 +20,9 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, ImpersonateNamedPipeClient,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeServerProcessId,
+    ImpersonateNamedPipeClient, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
+    PIPE_WAIT,
 };
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
 use windows::core::PCWSTR;
@@ -130,6 +131,22 @@ impl Pipe {
             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_CONNECTED.0 as i32) => Ok(()),
             other => other.map(|_| ()),
         }
+    }
+
+    /// Rend cette instance disponible pour le client suivant, après avoir laissé à celui-ci
+    /// le temps de tout lire. La garder ouverte empêche un autre programme de prendre ce
+    /// nom entre deux clients.
+    pub fn next_client(&mut self) {
+        self.finish_within(self.timeout);
+        // Fin du flux quand le client ferme sa connexion.
+        // L'échéance est revue ici aussi : une lecture déjà prête aboutit même en retard.
+        while self.deadline.is_some_and(|d| Instant::now() < d)
+            && matches!(io::Read::read(self, &mut [0; 64]), Ok(1..))
+        {}
+        self.deadline = None;
+        // SAFETY: le canal est ouvert, sans opération en cours. Un échec signifie que le
+        // client est déjà détaché.
+        let _ = unsafe { DisconnectNamedPipe(self.handle.0) };
     }
 
     /// Se connecte au canal, mais n'y écrit rien tant que `server_is` n'a pas

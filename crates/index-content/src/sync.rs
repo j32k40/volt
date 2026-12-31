@@ -6,12 +6,16 @@ use std::collections::HashSet;
 use std::fs::{self, Metadata};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use volt_core::extraction::{Extracted, Kind, Unavailable};
 use volt_core::files::Change;
 
-/// Enregistre régulièrement : une interruption ne perd que le dernier lot.
-const BATCH: usize = 200;
+/// Enregistre régulièrement : les premiers documents sont trouvables aussitôt, et une
+/// interruption ne perd que le dernier lot. Chaque enregistrement coûte environ 0,1 s : ils
+/// s'espacent, sans laisser les textes en attente remplir la mémoire.
+const FIRST_COMMIT: Duration = Duration::from_secs(1);
+const MAX_COMMIT: Duration = Duration::from_secs(60);
+const MAX_BATCH: usize = 2_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -47,8 +51,9 @@ pub fn sync(
     };
     let mut pending: Vec<PathBuf> = folders.to_vec();
     let mut visited = HashSet::new();
-    // Dossiers illisibles pour l'instant (disque débranché, accès refusé) : leur
-    // contenu déjà indexé est conservé.
+    let (mut batch, mut pause, mut last_commit) = (0, FIRST_COMMIT, Instant::now());
+    // Dossiers illisibles pour l'instant, comme ceux d'un disque débranché : leur contenu
+    // déjà indexé est conservé. Celui d'un dossier devenu interdit est oublié.
     let mut unreadable: Vec<Vec<u8>> = Vec::new();
 
     while let Some(dir) = pending.pop() {
@@ -56,9 +61,14 @@ pub fn sync(
         {
             continue;
         }
-        let Ok(entries) = fs::read_dir(&dir) else {
-            unreadable.push(path_bytes(&dir));
-            continue;
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) => {
+                if !is_forbidden(&e) {
+                    unreadable.push(path_bytes(&dir));
+                }
+                continue;
+            }
         };
         for entry in entries {
             if !go_on() {
@@ -76,7 +86,7 @@ pub fn sync(
             let meta = match fs::symlink_metadata(&path) {
                 Ok(meta) => meta,
                 Err(e) => {
-                    if e.kind() != ErrorKind::NotFound {
+                    if e.kind() != ErrorKind::NotFound && !is_forbidden(&e) {
                         unreadable.push(path_bytes(&path));
                     }
                     continue;
@@ -105,14 +115,20 @@ pub fn sync(
             let body = body.unwrap_or_default();
             update.put(&key, stamp, &body)?;
             report.indexed += 1;
-            if report.indexed.is_multiple_of(BATCH) {
+            batch += 1;
+            if batch >= MAX_BATCH || last_commit.elapsed() >= pause {
                 update.commit()?;
+                batch = 0;
+                pause = (pause * 2).min(MAX_COMMIT);
+                last_commit = Instant::now();
             }
         }
     }
     // Un disque retiré en cours de route donne les mêmes erreurs que des fichiers
     // supprimés : seul un dossier choisi encore lisible permet de conclure.
-    let gone = folders.iter().filter(|dir| fs::read_dir(dir).is_err());
+    let gone = folders
+        .iter()
+        .filter(|dir| fs::read_dir(dir).is_err_and(|e| !is_forbidden(&e)));
     unreadable.extend(gone.map(|dir| path_bytes(dir)));
     for path in known.into_keys() {
         if !unreadable.iter().any(|dir| is_inside(&path, dir)) {
@@ -124,6 +140,9 @@ pub fn sync(
     // s'il contient aussi l'index.
     if report.indexed + report.removed > 0 {
         update.commit()?;
+    }
+    if report.removed > 0 {
+        update.erase_removed()?;
     }
     Ok(report)
 }
@@ -196,6 +215,10 @@ fn decode(bytes: &[u8]) -> Option<String> {
         Ok(text) => text.to_owned(),
         Err(_) => encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(),
     })
+}
+
+fn is_forbidden(e: &std::io::Error) -> bool {
+    e.kind() == ErrorKind::PermissionDenied
 }
 
 /// Vrai si `path` est `dir` ou se trouve dedans. « D:\\Notes » ne couvre pas « D:\\Notes2 ».
@@ -399,6 +422,71 @@ mod tests {
         );
         assert_eq!(r.unwrap().removed, 0);
         assert_eq!(index.len(), 6);
+    }
+
+    #[test]
+    fn a_removed_text_leaves_the_disk() {
+        let (tmp, index) = setup();
+        let secret = tmp.path().join("docs/secret.txt");
+        let word = "zyzomys";
+        fs::write(&secret, word).unwrap();
+        all(&index, tmp.path());
+        let on_disk = || {
+            let files = fs::read_dir(tmp.path().join("index")).unwrap().flatten();
+            files
+                .filter(|f| {
+                    let bytes = fs::read(f.path()).unwrap();
+                    bytes.windows(word.len()).any(|w| w == word.as_bytes())
+                })
+                .count()
+        };
+        assert!(on_disk() > 0);
+        fs::remove_file(&secret).unwrap();
+        assert_eq!(all(&index, tmp.path()).removed, 1);
+        assert_eq!(on_disk(), 0);
+        assert_eq!(found(&index, "annulee"), ["b.md"]);
+    }
+
+    #[test]
+    fn a_removed_text_leaves_the_disk_while_parts_are_merged() {
+        // Huit parties de même taille : tantivy les regroupe au moment de l'effacement.
+        let filler = "mot ".repeat(3000);
+        for _ in 0..6 {
+            let tmp = tempfile::tempdir().unwrap();
+            let docs = tmp.path().join("docs");
+            fs::create_dir(&docs).unwrap();
+            let index = ContentIndex::open(&tmp.path().join("index")).unwrap();
+            for part in 0..7 {
+                for n in 0..20 {
+                    fs::write(docs.join(format!("{part}-{n}.txt")), &filler).unwrap();
+                }
+                fs::write(docs.join(format!("{part}.txt")), format!("zyzomys{part}")).unwrap();
+                all(&index, tmp.path());
+            }
+            fs::write(docs.join("dernier.txt"), "nouveau").unwrap();
+            fs::remove_file(docs.join("1.txt")).unwrap();
+            assert_eq!(all(&index, tmp.path()).removed, 1);
+            for file in fs::read_dir(tmp.path().join("index")).unwrap().flatten() {
+                let bytes = fs::read(file.path()).unwrap();
+                assert!(!bytes.windows(8).any(|w| w == b"zyzomys1"));
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_now_forbidden_is_forgotten() {
+        use std::os::unix::fs::PermissionsExt;
+        let (tmp, index) = setup();
+        all(&index, tmp.path());
+        let sub = tmp.path().join("docs/sous");
+        let allow = |mode| fs::set_permissions(&sub, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o000);
+        // L'administrateur, lui, lit tout : l'essai n'aurait pas de sens.
+        let forbidden = fs::read_dir(&sub).is_err();
+        let removed = all(&index, tmp.path()).removed;
+        allow(0o755);
+        assert!(!forbidden || removed == 1);
     }
 
     #[test]

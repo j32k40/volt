@@ -73,8 +73,13 @@ avec une somme de contrôle ; altéré ou d'une autre version, il est reconstrui
 
 Au lancement, Volt surveille d'abord les disques, puis les lit : aucun changement
 ne se perd entre les deux. Au tout premier, il commence par le profil de
-l'utilisateur. Si Windows signale un débordement, tout est relu, au plus une fois par
-minute ; l'index continue de suivre les changements pendant ce temps.
+l'utilisateur. Si Windows signale un débordement, tout est relu, après une pause d'une
+à huit minutes depuis la relecture précédente.
+
+Une relecture se fait dans l'index en service, par lots de 2 000 noms pour ne jamais
+bloquer longtemps une recherche. Ce qui est lu est trouvé aussitôt ; ce qui n'a pas été
+revu n'est retiré qu'à la fin. Les changements reçus entre-temps sont appliqués tout de
+suite, puis de nouveau à la fin : un dossier a pu être lu juste avant de changer.
 
 Avec le service NTFS, la liste vient de la MFT. Le journal USN permet de rattraper les
 changements survenus pendant que Volt était fermé : le service donne les numéros des

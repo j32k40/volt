@@ -1,6 +1,7 @@
 //! Ce qui est indexé, et ce qui ne l'est jamais.
 
 use volt_core::extraction::Kind;
+use volt_core::text::fold;
 
 /// Au-delà, un fichier texte est presque toujours un journal ou des données.
 pub const MAX_TEXT_FILE: u64 = 4 << 20;
@@ -68,6 +69,7 @@ const SECRET_NAMES: &[&str] = &[
     "secrets.toml",
     "secrets.yaml",
     "secrets.yml",
+    "token.json",
     "wallet.dat",
 ];
 
@@ -124,8 +126,10 @@ pub fn skip_folder(path: &str) -> bool {
 
 /// Vrai pour un fichier dont le nom annonce un secret.
 fn is_secret(name: &str) -> bool {
-    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
     SECRET_EXTENSIONS.contains(&ext)
+        // « .npmrc.txt » : renommé pour être ouvert ou envoyé.
+        || is_data(ext) && SECRET_NAMES.contains(&stem)
         || SECRET_NAMES.contains(&name)
         // .env, .env.local, prod.env, mais pas « environnement.txt ».
         || name == ".env"
@@ -136,34 +140,52 @@ fn is_secret(name: &str) -> bool {
         || is_vault_export(name, ext)
 }
 
-/// Export d'un gestionnaire de mots de passe : « Chrome Passwords.csv »,
-/// « bitwarden_export_20260101.json », « mots de passe.txt »…
+/// Documents et données. Le reste est du code, qui peut s'appeler « password.rs ».
+fn is_data(ext: &str) -> bool {
+    const DATA: &[&str] = &[
+        "adoc", "conf", "csv", "htm", "html", "ini", "json", "jsonc", "log", "md", "org", "rst",
+        "tex", "text", "toml", "tsv", "txt", "xml", "yaml", "yml",
+    ];
+    DATA.contains(&ext) || Kind::from_extension(ext).is_some()
+}
+
+/// Liste de mots de passe ou de codes, ou export d'un gestionnaire : « Chrome
+/// Passwords.csv », « bitwarden_export_20260101.json », « Mots-de-passe.docx »…
 fn is_vault_export(name: &str, ext: &str) -> bool {
-    const TOOLS: &[&str] = &[
+    /// Sans accents, espaces ni ponctuation.
+    const WORDS: &[&str] = &[
         "1password",
+        "backupcode",
         "bitwarden",
+        "clientsecret",
+        "codederecuperation",
+        "codesderecuperation",
+        "contrasena",
         "dashlane",
         "enpass",
         "keepass",
         "lastpass",
+        "motdepasse",
+        "motsdepasse",
         "nordpass",
-        "proton pass",
-        "protonpass",
-        "roboform",
-    ];
-    const WORDS: &[&str] = &[
         "password",
         "passwort",
-        "mot de passe",
-        "mots de passe",
-        "motdepasse",
+        "phrasederecuperation",
+        "protonpass",
+        "recoverycode",
+        "recoverykey",
+        "recoveryphrase",
+        "roboform",
+        "seedphrase",
     ];
-    let data = matches!(
-        ext,
-        "csv" | "json" | "txt" | "xml" | "tsv" | "html" | "htm" | "xlsx"
-    );
-    // Du code peut s'appeler « password.rs » ; un tableau ou un texte, non.
-    data && TOOLS.iter().chain(WORDS).any(|w| name.contains(w))
+    if !is_data(ext) {
+        return false;
+    }
+    let name = fold(name);
+    let mut parts = name.split(|c: char| !c.is_alphanumeric());
+    let compact: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+    // « mdp » seulement comme mot entier : il est trop court pour être cherché ailleurs.
+    parts.any(|p| p == "mdp") || WORDS.iter().any(|w| compact.contains(w))
 }
 
 /// Façon de lire ce fichier, ou `None` s'il ne doit pas être indexé.
@@ -181,10 +203,11 @@ pub fn classify(path: &str, size: u64) -> Option<Source> {
     (size <= MAX_TEXT_FILE && TEXT.binary_search(&ext).is_ok()).then_some(Source::Text)
 }
 
-/// Une clé privée dans un fichier texte ordinaire : PEM, SSH2, PuTTY ou WireGuard.
+/// Une clé privée dans un fichier texte ordinaire : PEM, SSH2, PuTTY, age ou WireGuard.
 pub fn contains_private_key(text: &str) -> bool {
     (text.contains("---- BEGIN") || text.contains("-----BEGIN")) && text.contains("PRIVATE KEY")
         || text.contains("PuTTY-User-Key-File-")
+        || text.contains("AGE-SECRET-KEY-")
         || text.contains("[Interface]") && text.contains("PrivateKey")
 }
 
@@ -232,6 +255,20 @@ mod tests {
             "Chrome Passwords.csv",
             "bitwarden_export_20260101.json",
             "Mes mots de passe.txt",
+            "Mots de passe.docx",
+            "Mots-de-passe.pdf",
+            "mots_de_passe.txt",
+            "motsdepasse.txt",
+            "mdp.txt",
+            "Mdp wifi.xlsx",
+            "passwords.md",
+            "passwords.ini",
+            "Bitwarden_export.pdf",
+            "recovery-codes.txt",
+            "Codes de récupération.txt",
+            "client_secret_123.json",
+            "token.json",
+            ".npmrc.txt",
         ] {
             assert_eq!(classify(&format!(r"C:\a\{name}"), 10), None, "{name}");
         }
@@ -260,11 +297,14 @@ mod tests {
             "-----BEGIN OPENSSH PRIVATE KEY-----",
             "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----",
             "PuTTY-User-Key-File-3: ssh-ed25519",
+            "AGE-SECRET-KEY-1QQQ",
             "[Interface]\nPrivateKey = aaaa\n[Peer]",
         ] {
             assert!(contains_private_key(text), "{text}");
         }
         assert!(!contains_private_key("La PRIVATE KEY se garde secrète."));
-        assert_eq!(classify(r"C:\a\password.rs", 10), Some(Source::Text));
+        for code in ["password.rs", "credentials.py", "cmdprompt.txt"] {
+            assert!(classify(&format!(r"C:\a\{code}"), 10).is_some(), "{code}");
+        }
     }
 }

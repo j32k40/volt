@@ -4,7 +4,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use volt_core::config::Config;
+use volt_core::lang::Lang;
 use volt_core::usage::Usage;
+use volt_platform_windows::system;
 
 #[derive(Clone)]
 pub struct Storage {
@@ -65,16 +67,21 @@ impl Storage {
         self.replace("settings.toml", text.as_bytes())
     }
 
-    /// Un fichier illisible est conservé sous `settings.invalid.toml`.
-    pub fn config(&self) -> Config {
+    /// Le booléen dit si des réglages illisibles ont été écartés. Leur fichier est alors
+    /// gardé sous `settings.invalid.toml`.
+    pub fn config(&self) -> (Config, bool) {
         let path = self.dir.join("settings.toml");
-        let Ok(text) = fs::read_to_string(&path) else {
-            return Config::default();
+        let Ok(bytes) = fs::read(&path) else {
+            return (Config::first(Lang::from_locale(&system::locale())), false);
         };
-        Config::from_toml(&text).unwrap_or_else(|_| {
-            let _ = fs::rename(&path, self.dir.join("settings.invalid.toml"));
-            Config::default()
-        })
+        let read = String::from_utf8(bytes)
+            .ok()
+            .and_then(|text| Config::from_toml(&text).ok())
+            .unwrap_or_else(|| (Config::default(), true));
+        if read.1 {
+            let _ = fs::copy(&path, self.dir.join("settings.invalid.toml"));
+        }
+        read
     }
 
     pub fn usage(&self) -> Usage {

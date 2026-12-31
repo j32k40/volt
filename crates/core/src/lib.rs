@@ -10,6 +10,7 @@ pub mod files;
 pub mod fuzzy;
 pub mod hotkey;
 pub mod lang;
+pub mod number;
 pub mod text;
 pub mod units;
 pub mod usage;

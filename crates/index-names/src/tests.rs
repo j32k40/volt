@@ -246,24 +246,28 @@ fn removing_a_tree_leaves_nothing_behind() {
     assert_eq!(index.len(), 1);
 }
 
+/// Le raccourci pris quand assez de noms commencent par la saisie ne change aucun
+/// résultat : même liste qu'un classement complet.
 #[test]
-fn a_new_drive_is_copied_in_batches() {
-    let mut other = NameIndex::new();
-    let d = other.insert(None, b"D:", true).unwrap();
-    let dir = other.insert(Some(d), b"photos", true).unwrap();
-    for n in 0..50 {
-        let name = format!("image{n}.jpg");
-        other.insert(Some(dir), name.as_bytes(), false).unwrap();
-    }
+fn the_best_names_are_the_same_as_with_a_full_ranking() {
     let mut index = NameIndex::new();
-    index.insert(None, b"C:", true).unwrap();
-    let mut copied = Vec::new();
-    let mut rounds = 0;
-    while index.copy_from(&other, &mut copied, 10).unwrap() {
-        rounds += 1;
+    let root = index.insert(None, b"C:", true).unwrap();
+    let words = [
+        "e", "Été", "rapport", "photo e", "main.rs", "xe", "budget", "a e",
+    ];
+    for n in 0..60_000usize {
+        let (a, b) = (words[n % 8], words[n / 8 % 8]);
+        let name = format!("{a}{b}-{}", n * 7919 % 60_000);
+        index.insert(Some(root), name.as_bytes(), false).unwrap();
     }
-    assert_eq!((rounds, index.len()), (5, 53));
-    let path = [&b"D:"[..], b"photos", b"image49.jpg"].join(&SEPARATOR);
-    assert!(index.find_path(&path).is_some());
-    assert_eq!(index.roots(), [b"C:".to_vec(), b"D:".to_vec()]);
+    for query in [
+        "e", "r", "x", "rapport", "photo e", "e a", "main.rs", "zz", "7",
+    ] {
+        let everything = index.search(query, usize::MAX >> 1, &|| false).unwrap();
+        for limit in [1, 50, 1_000] {
+            let best = index.search(query, limit, &|| false).unwrap();
+            let expected = &everything[..limit.min(everything.len())];
+            assert_eq!(best, expected, "{query} {limit}");
+        }
+    }
 }

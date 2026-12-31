@@ -6,8 +6,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::RwLock;
 use std::time::Instant;
 use volt_core::volume::{Position, Reply, Request};
+use volt_index_names::scan::Seen;
 use volt_index_names::{NameIndex, scan, volume};
 use volt_platform_windows::{ntfs, service, testing};
 
@@ -45,11 +47,12 @@ impl Drop for Cleanup {
 }
 
 fn list() -> (NameIndex, Position) {
-    let mut index = NameIndex::new();
+    let index = RwLock::new(NameIndex::new());
+    let mut seen = Seen::new(&index, Path::new("C:"));
     let mut pipe = service::connect().unwrap();
     Request::List { drive: b'C' }.write(&mut pipe).unwrap();
-    let position = volume::list(&mut index, b'C', &mut pipe).unwrap();
-    (index, position)
+    let position = volume::list(&index, b'C', &mut pipe, &mut seen).unwrap();
+    (index.into_inner().unwrap(), position)
 }
 
 /// Dossiers changés, retrouvés avec les droits de l'appelant comme le fait Volt.

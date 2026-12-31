@@ -8,6 +8,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use volt_core::hotkey::{Hotkey, Key};
 use windows::Win32::Foundation::{E_FAIL, HANDLE, HGLOBAL, HWND, RECT};
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetPixel, ReleaseDC, SRCCOPY,
@@ -65,6 +66,12 @@ pub fn press(vk: VIRTUAL_KEY) -> Result<()> {
         event(vk, 0, Default::default()),
         event(vk, 0, KEYEVENTF_KEYUP),
     ])
+}
+
+/// Attend que Windows ait composé l'image suivante.
+pub fn wait_for_frame() -> Result<()> {
+    // SAFETY: appel sans pointeur.
+    unsafe { DwmFlush() }
 }
 
 pub fn press_hotkey(h: Hotkey) -> Result<()> {

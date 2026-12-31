@@ -18,6 +18,7 @@ mod worker;
 
 #[cfg(windows)]
 fn main() {
+    volt_platform_windows::system::load_only_system_libraries();
     let done = match std::env::args().nth(1).as_deref() {
         // Avant une mise à jour.
         Some("--quit") => uninstall::quit(),

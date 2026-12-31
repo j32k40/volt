@@ -10,9 +10,9 @@ macro_rules! texts {
     ($($name:ident: $fr:literal, $en:literal;)*) => {
         /// Un champ par texte : une traduction manquante ne compile pas.
         #[derive(Debug)]
-        pub struct Texts { $(pub $name: &'static str,)* }
-        static FR: Texts = Texts { $($name: $fr,)* };
-        static EN: Texts = Texts { $($name: $en,)* };
+        pub struct Texts { pub lang: Lang, $(pub $name: &'static str,)* }
+        static FR: Texts = Texts { lang: Lang::Fr, $($name: $fr,)* };
+        static EN: Texts = Texts { lang: Lang::En, $($name: $en,)* };
     };
 }
 
@@ -20,6 +20,7 @@ texts! {
     placeholder: "Applis, fichiers, calculs, web…", "Apps, files, math, web…";
     tag_app: "Appli", "App";
     tag_file: "Fichier", "File";
+    tag_program: "Programme", "Program";
     tag_content: "Contenu", "Content";
     tag_copy: "Copier", "Copy";
     tag_web: "Web", "Web";
@@ -53,6 +54,8 @@ texts! {
     set_folders: "Dossiers dont le contenu est indexé", "Folders whose contents are indexed";
     set_folders_help: "Les clés, fichiers .env, coffres de mots de passe et profils de navigateur sont exclus. Un mot de passe écrit dans un document ordinaire sera indexé.", "Keys, .env files, password vaults and browser profiles are excluded. A password written in an ordinary document will be indexed.";
     unprotected: "Contenu non indexé : ce disque ne permet pas de réserver l’index à votre compte. Placez Volt sur un disque NTFS.", "Contents not indexed: this disk cannot keep the index private to your account. Put Volt on an NTFS disk.";
+    settings_dropped: "Certains réglages étaient illisibles et ont repris leur valeur d’origine. L’ancien fichier est gardé : settings.invalid.toml", "Some settings could not be read and were reset. The old file is kept: settings.invalid.toml";
+    service_outdated: "Le service d’indexation NTFS date d’une autre version de Volt. Pour le mettre à jour, ouvrez les réglages et enregistrez.", "The NTFS indexing service comes from another version of Volt. To update it, open the settings and save.";
     still_running: "Volt est toujours ouvert. Quittez-le depuis son icône près de l’horloge.", "Volt is still open. Quit it from its icon near the clock.";
     service_kept: "Le service d’indexation NTFS n’a pas été retiré. Relancez la désinstallation et acceptez la demande de Windows. Détail :", "The NTFS indexing service was not removed. Uninstall again and accept the Windows prompt. Details:";
     add_folder: "Ajouter un dossier…", "Add folder…";

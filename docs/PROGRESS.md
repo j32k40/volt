@@ -5,13 +5,15 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 
 ## État
 
-**v1.0.1 publiée le 31 décembre 2026** :
-[fichiers](https://github.com/j32k40/volt/releases/tag/v1.0.1), exécution 52899835283
-entièrement verte. Fichiers retéléchargés, empreintes SHA-256 vérifiées. L'étiquette
-`v1.0.0` existe, sans fichiers (décision 26 dans [DECISIONS.md](DECISIONS.md)).
+| Version | État |
+| --- | --- |
+| [1.0.1](https://github.com/j32k40/volt/releases/tag/v1.0.1) | publiée le 31 décembre 2026 |
+| [1.1.0](https://github.com/j32k40/volt/releases/tag/v1.1.0) | en cours de publication |
+| 1.2 | verte sous Windows, [demande de fusion 2](https://github.com/j32k40/volt/pull/2) |
+| 1.3 | verte sous Windows, [demande de fusion 3](https://github.com/j32k40/volt/pull/3) |
+| 1.4 | codée, [demande de fusion 4](https://github.com/j32k40/volt/pull/4) |
 
-**v1.1** : code terminé, branche `v1.1`
-([demande de fusion 1](https://github.com/j32k40/volt/pull/1)). Publication retenue : voir le blocage ci-dessous.
+L'étiquette `v1.0.0` existe, sans fichiers (décision 26 dans [DECISIONS.md](DECISIONS.md)).
 
 | Partie | Sous Windows (GitHub Actions) |
 | --- | --- |
@@ -25,11 +27,12 @@ entièrement verte. Fichiers retéléchargés, empreintes SHA-256 vérifiées. L
 | Disque branché puis retiré | réussi, avec un disque virtuel |
 | Installateur, mise à jour, désinstallation, version portable | réussi |
 
-## Blocage : machines Windows figées
+## Risque connu : machines Windows figées
 
-**La v1.1 n'est pas publiée, et la 1.0.1 est probablement concernée aussi.** Pendant les
-essais d'installation, 7 machines de GitHub sur environ 200 se sont figées entièrement :
-aucun redémarrage constaté, réseau jamais revenu. Cause exacte inconnue.
+Pendant les essais d'installation, 7 machines de GitHub sur environ 300 se sont figées
+entièrement : aucun redémarrage constaté, réseau jamais revenu. **Cause inconnue.** Le
+31 décembre 2026, l'utilisateur a choisi de publier la 1.1, la 1.2 et la 1.3 malgré tout,
+avec un avertissement sur chaque page.
 
 | Essai (premier passage sur une machine neuve) | Machines figées |
 | --- | --- |
@@ -38,28 +41,25 @@ aucun redémarrage constaté, réseau jamais revenu. Cause exacte inconnue.
 | Même parcours, la moitié sans service NTFS, étapes localisées | 1 sur 96, **sans service** |
 | Même parcours, avec un court délai avant chaque étape | 0 sur 100 |
 | Même lecture du disque par un autre programme, Volt fermé | 0 sur 80 |
+| Même parcours, processeur noté avant l'essai | 0 sur 94, dont 15 EPYC 9V45 |
 
 - Le gel le mieux localisé survient moins de 2 secondes environ après le début de la mise à
-  jour, quand l'installateur demande à Volt de se fermer, juste après l'enregistrement de
-  l'index des noms. Les autres sont compatibles avec ce moment, sans le prouver.
-- Le service NTFS n'est pas nécessaire au gel.
-- Aucun gel vu aux passages suivants sur une même machine, soit plus de 300.
-- Ces écarts restent fragiles : avec 3,5 % de gels, 0 sur 80 arrive par hasard 6 fois sur
-  100, et 0 sur 100, 3 fois sur 100. Volt est suspect, pas encore coupable.
-- Piste à essayer : à la fermeture, arrêter dans l'ordre la surveillance des disques et
-  l'indexation, au lieu de laisser Windows couper les fils en cours. Il faut environ 300
-  passages sans gel pour conclure.
+  jour, quand l'installateur demande à Volt de se fermer.
+- D'autres projets perdent des machines entières de la même façon. GitHub a
+  [reproduit un gel](https://github.com/actions/runner-images/issues/14938) sur une famille
+  de matériel Azure ; Microsoft l'a relié au processeur
+  [EPYC 9V45](https://github.com/microsoft/aspire/pull/23601), quand WSL démarre.
+- Rien ne prouve que nos gels aient cette cause : le processeur des machines figées n'a pas
+  été noté, et Volt ne lance pas WSL.
+- Pistes restantes : arrêter dans l'ordre les fils de Volt à la fermeture ; obtenir une copie
+  de la mémoire d'une machine figée.
 
 Outils de l'enquête : branche `essai/gel`.
 
 ## Où reprendre
 
-1. Lever le blocage ci-dessus. Aucune version n'est publiée d'ici là.
-2. v1.1 : CI verte sur la branche `v1.1` (exécution 52904041188), relecture finale faite.
-   Restent la fusion, l'étiquette `v1.1.0` et le contrôle des fichiers.
-3. v1.2, puis v1.3 : branches locales `v1.2` et `v1.3`, relues et corrigées, à ne pousser
-   qu'une fois la version précédente publiée. Rien de leur code n'a encore tourné sous
-   Windows.
+Publier dans l'ordre 1.1, 1.2, 1.3. Puis la 1.4 : modèle de menace, relecture indépendante,
+mesures.
 
 ## Mesures
 
@@ -76,6 +76,9 @@ Version optimisée, machines `windows-latest` de GitHub (4 cœurs, 16 Go).
 | idem | Xeon 8370C | 2,3 ms | 8,1 ms | < 10 ms |
 | recherche de contenu, 10 000 documents | EPYC 9V74 | 0,26 ms | 0,76 ms | < 100 ms |
 | idem | Xeon 8370C | 0,31 ms | 0,72 ms | < 100 ms |
+
+Version 1.1.0, EPYC 7763 : barre visible en 49,5 ms (p95) ; frappe sur 1 M de noms en 2,4 ms ;
+contenu en 0,8 ms ; 132,5 Mo de mémoire privée au repos avec 1,51 M de noms.
 
 L'index d'un million de noms occupe 72 Mo. Service NTFS : 1,41 M de noms listés en
 11 à 15 s (version de débogage).

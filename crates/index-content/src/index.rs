@@ -2,9 +2,11 @@
 
 use crate::excerpt;
 use std::collections::HashMap;
+use std::ops::Bound;
 use std::path::Path;
 use tantivy::collector::TopDocs;
-use tantivy::query::{BooleanQuery, FuzzyTermQuery, Query, TermQuery};
+use tantivy::indexer::NoMergePolicy;
+use tantivy::query::{BooleanQuery, InvertedIndexRangeQuery, Query, TermQuery};
 use tantivy::schema::{
     BytesOptions, FAST, Field, IndexRecordOption, STORED, Schema, TextFieldIndexing, TextOptions,
     Value,
@@ -23,6 +25,10 @@ const WRITER_MEMORY: usize = 16 << 20;
 const CACHED_BLOCKS: usize = 4;
 /// Un début de mot plus court désigne trop de mots différents.
 const MIN_PREFIX: usize = 3;
+/// Mots essayés pour un début de mot, dans chaque partie de l'index. Au-delà, un document
+/// peut manquer jusqu'à la lettre suivante : lire les documents de 50 000 mots en « mot… »
+/// prendrait plus de 50 ms à chaque frappe.
+const MAX_WORDS: u64 = 2_000;
 /// Change dès que le schéma ou l'analyse changent : l'index est alors refait.
 const VERSION: &str = "1";
 
@@ -205,7 +211,10 @@ impl ContentIndex {
         // Un mot entier compte plus qu'un simple début de mot.
         let exact = TermQuery::new(term(last), IndexRecordOption::WithFreqs);
         if last.chars().count() >= MIN_PREFIX {
-            let prefix = FuzzyTermQuery::new_prefix(term(last), 0, true);
+            let end = Term::from_field_text(self.fields.body, &format!("{last}\u{10FFFF}"));
+            let mut prefix =
+                InvertedIndexRangeQuery::new(Bound::Included(term(last)), Bound::Excluded(end));
+            prefix.limit(MAX_WORDS);
             parts.push(Box::new(BooleanQuery::union(vec![
                 Box::new(exact),
                 Box::new(prefix),
@@ -266,5 +275,24 @@ impl Update<'_> {
     pub fn commit(&mut self) -> tantivy::Result<()> {
         self.writer.commit()?;
         self.owner.reader.reload()
+    }
+
+    /// Efface pour de bon les textes retirés : tantivy les marque seulement, et ils
+    /// resteraient lisibles dans ses fichiers.
+    pub fn erase_removed(self) -> tantivy::Result<()> {
+        // tantivy regroupe de lui-même les petites parties après un enregistrement. Viser
+        // une partie qu'il regroupe au même moment ferait échouer l'un des deux.
+        self.writer.wait_merging_threads()?;
+        let mut writer: IndexWriter = self.owner.index.writer_with_num_threads(1, WRITER_MEMORY)?;
+        writer.set_merge_policy(Box::new(NoMergePolicy));
+        for segment in self.owner.index.searchable_segment_metas()? {
+            if segment.has_deletes() {
+                writer.merge(&[segment.id()]).wait()?;
+            }
+        }
+        // Les anciens fichiers ne sont supprimés que s'ils ne sont plus lus.
+        self.owner.reader.reload()?;
+        writer.garbage_collect_files().wait()?;
+        Ok(())
     }
 }

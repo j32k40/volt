@@ -2,18 +2,20 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use volt_core::{calc, config::Config, hotkey::Hotkey, text, units, web};
+use volt_core::{calc, config::Config, hotkey::Hotkey, lang::Lang, text, units, web};
 
 fuzz_target!(|data: &str| {
-    if let Some(v) = calc::eval(data) {
-        calc::format(v);
+    for lang in [Lang::Fr, Lang::En] {
+        if let Some(v) = calc::eval(data, lang) {
+            calc::format(v);
+        }
+        units::convert(data, lang);
     }
-    units::convert(data);
     text::fold(data);
     if let Some(h) = Hotkey::parse(data) {
         assert_eq!(Hotkey::parse(&h.to_string()), Some(h));
     }
-    if let Ok(config) = Config::from_toml(data) {
+    if let Ok((config, _)) = Config::from_toml(data) {
         assert!(web::is_valid_template(&config.search_engine));
     }
     let (template, query) = data.split_once('\n').unwrap_or(("https://a.fr/?q={q}", data));

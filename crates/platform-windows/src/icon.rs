@@ -4,13 +4,15 @@ use crate::shell::ItemId;
 use crate::{Result, wide};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
+use std::os::windows::fs::MetadataExt;
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, SIZE};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HBITMAP, ReleaseDC,
 };
 use windows::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE,
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_FLAGS_AND_ATTRIBUTES,
 };
 use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
@@ -49,7 +51,12 @@ pub(crate) fn of(item: &ItemId, size: i32) -> Result<Icon> {
 /// un lien n'est pas suivi.
 pub fn of_program(path: &[u8], size: i32) -> Result<Icon> {
     let units = volt_core::wtf8::to_wide(path).ok_or(E_INVALIDARG)?;
-    if !std::fs::symlink_metadata(OsString::from_wide(&units))?.is_file() {
+    let meta = std::fs::symlink_metadata(OsString::from_wide(&units))?;
+    // « En ligne seulement » (OneDrive) : le lire le téléchargerait.
+    let away = FILE_ATTRIBUTE_OFFLINE
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    if !meta.is_file() || meta.file_attributes() & away.0 != 0 {
         return Err(E_INVALIDARG.into());
     }
     of(&ItemId::from_path(path)?, size)

@@ -312,6 +312,8 @@ fn the_real_app_from_end_to_end() {
 
 fn measure_opening(bar: Window, hotkey: Hotkey, when: &str) {
     let mut times = Vec::new();
+    // La même mesure depuis la 1.0.1, pour comparer les versions. Comme elle s'enchaîne,
+    // chaque appui tombe au même moment du rafraîchissement de l'écran.
     for _ in 0..100 {
         std::thread::sleep(Duration::from_millis(60));
         let start = Instant::now();
@@ -322,11 +324,61 @@ fn measure_opening(bar: Window, hotkey: Hotkey, when: &str) {
         wait("focus", LIMIT, || bar.has_focus().then_some(()));
         close(bar);
     }
+    report(&format!("raccourci → barre visible, {when}"), times);
+
+    // Avec un appui à n'importe quel moment, et une fois sur deux sans lire l'écran : la
+    // lecture attend elle-même l'image suivante, et s'ajoute au résultat.
+    let (mut painted, mut shown, mut composed) = (Vec::new(), Vec::new(), Vec::new());
+    for n in 0..200 {
+        std::thread::sleep(Duration::from_micros(60_000 + n * 7_300 % 16_700));
+        let start = Instant::now();
+        testing::press_hotkey(hotkey).unwrap();
+        if n % 2 == 0 {
+            wait("barre affichée", LIMIT, || is_painted(bar).then_some(()));
+            painted.push(start.elapsed());
+        } else {
+            wait("barre démasquée", LIMIT, || {
+                bar.is_visible().then_some(())
+            });
+            shown.push(start.elapsed());
+            testing::wait_for_frame().unwrap();
+            composed.push(start.elapsed());
+        }
+        wait("focus", LIMIT, || bar.has_focus().then_some(()));
+        close(bar);
+    }
+    report(
+        &format!("appui décalé → barre lue à l'écran, {when}"),
+        painted,
+    );
+    report(&format!("appui décalé → fenêtre démasquée, {when}"), shown);
+    report(
+        &format!("appui décalé → image suivante composée, {when}"),
+        composed,
+    );
+
+    testing::press_hotkey(hotkey).unwrap();
+    wait_until_open(bar);
+    std::thread::sleep(Duration::from_millis(500));
+    let read = |_| {
+        std::thread::sleep(Duration::from_micros(500));
+        let start = Instant::now();
+        bar.pixel_on_screen(300, 50).unwrap();
+        start.elapsed()
+    };
+    report(
+        "lecture d'un pixel, écran immobile",
+        (0..100).map(read).collect(),
+    );
+    close(bar);
+}
+
+fn report(what: &str, mut times: Vec<Duration>) {
     times.sort();
     // Rang d'un centile : 95 mesures sur 100 sont inférieures ou égales au p95.
-    let ms = |rank: usize| times[rank - 1].as_secs_f64() * 1e3;
+    let ms = |percent: usize| times[(times.len() * percent).div_ceil(100) - 1].as_secs_f64() * 1e3;
     println!(
-        "MESURE raccourci → barre visible, {when} : p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms ({} mesures)",
+        "MESURE {what} : p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms ({} mesures)",
         ms(50),
         ms(95),
         ms(100),

@@ -1,6 +1,7 @@
 //! Arrivée, départ et éjection des disques, reçus par une fenêtre cachée.
 
 use crate::{Error, Result, wide};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -17,8 +18,16 @@ type Changed = Box<dyn Fn() + Send>;
 type Release = Box<dyn Fn() + Send>;
 
 static LISTENERS: Mutex<Vec<Changed>> = Mutex::new(Vec::new());
-/// Dossiers gardés ouverts, avec de quoi les fermer.
-static OPEN: Mutex<Vec<(isize, Release)>> = Mutex::new(Vec::new());
+/// Dossiers gardés ouverts.
+static OPEN: Mutex<Vec<Open>> = Mutex::new(Vec::new());
+
+struct Open {
+    /// Propre à cette inscription. L'identifiant Windows, lui, est réutilisé dès qu'il est
+    /// fermé : il peut déjà désigner le dossier d'une autre.
+    number: u64,
+    dir: isize,
+    release: Release,
+}
 
 fn lock<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -37,7 +46,7 @@ pub fn on_change(changed: impl Fn() + Send + 'static) -> Result<()> {
 /// sinon, Windows refuse l'éjection.
 pub(crate) struct Ejectable {
     notification: HDEVNOTIFY,
-    dir: isize,
+    number: u64,
 }
 
 // SAFETY: une inscription est valable dans tout le processus.
@@ -62,14 +71,22 @@ pub(crate) fn before_ejection(
             DEVICE_NOTIFY_WINDOW_HANDLE,
         )?
     };
-    let dir = dir.0 as isize;
-    lock(&OPEN).push((dir, Box::new(release)));
-    Ok(Ejectable { notification, dir })
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    lock(&OPEN).push(Open {
+        number,
+        dir: dir.0 as isize,
+        release: Box::new(release),
+    });
+    Ok(Ejectable {
+        notification,
+        number,
+    })
 }
 
 impl Drop for Ejectable {
     fn drop(&mut self) {
-        lock(&OPEN).retain(|(dir, _)| *dir != self.dir);
+        lock(&OPEN).retain(|open| open.number != self.number);
         // SAFETY: inscription obtenue de Windows, annulée une seule fois.
         let _ = unsafe { UnregisterDeviceNotification(self.notification) };
     }
@@ -164,9 +181,9 @@ unsafe extern "system" fn on_message(
         // ne se terminerait alors jamais d'elle-même.
         // SAFETY: ce type d'en-tête annonce une structure DEV_BROADCAST_HANDLE.
         let dir = unsafe { (*(data.0 as *const DEV_BROADCAST_HANDLE)).dbch_handle };
-        for (open, release) in &*lock(&OPEN) {
-            if *open == dir.0 as isize {
-                release();
+        for open in &*lock(&OPEN) {
+            if open.dir == dir.0 as isize {
+                (open.release)();
             }
         }
     } else if event != DBT_DEVICEQUERYREMOVE && kind == DBT_DEVTYP_VOLUME {

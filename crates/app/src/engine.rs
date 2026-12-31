@@ -10,6 +10,8 @@ use volt_core::{calc, text, units, web};
 
 const MAX_APPS: usize = 6;
 const MAX_FILES: usize = 10;
+/// Au-delà, la barre couperait la fin du nom, donc son extension.
+const MAX_TITLE: usize = 60;
 const MAX_PASSAGES: usize = 6;
 /// Nombre de noms à demander à l'index : assez pour que l'usage puisse remonter un
 /// fichier souvent ouvert.
@@ -70,6 +72,13 @@ impl Action {
     }
 }
 
+/// Vrai si un mot de `name` commence par `query`.
+fn has_word(name: &str, query: &str) -> bool {
+    let (name, query) = (text::fold(name), text::fold(query));
+    name.match_indices(&query)
+        .any(|(at, _)| !name[..at].ends_with(char::is_alphanumeric))
+}
+
 fn file_id(path: &[u8]) -> String {
     format!("file:{}", String::from_utf8_lossy(path))
 }
@@ -113,8 +122,22 @@ impl Sources<'_> {
 
         let mut ranked = self.apps_and_commands(query);
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
-        items.extend(ranked.into_iter().take(MAX_APPS).map(|(_, item)| item));
-        items.extend(self.files());
+        let files = self.files();
+        // Une faute de frappe n'est cherchée que si rien ne correspond : elle rapproche aussi
+        // des mots sans rapport, comme « paie » et « Paint ». Elle passe donc après les
+        // fichiers si l'un d'eux contient bien ce mot.
+        let mut typos = Vec::new();
+        if ranked.is_empty() {
+            let fuzzy = Fuzzy::new(query);
+            typos = self.named_like(|name| fuzzy.is_typo_of(name).then_some(1));
+            if !files.iter().any(|f| has_word(&f.title, query)) {
+                ranked.append(&mut typos);
+            }
+        }
+        let items_of = |found: Vec<(f64, Item)>| found.into_iter().take(MAX_APPS).map(|(_, i)| i);
+        items.extend(items_of(ranked));
+        items.extend(files);
+        items.extend(items_of(typos));
         items.extend(self.passages());
 
         // Toujours en dernier : la recherche web reste accessible sans gêner.
@@ -126,9 +149,12 @@ impl Sources<'_> {
     }
 
     fn answer(&self, query: &str) -> Option<Item> {
-        let value = calc::eval(query).map(calc::format).or_else(|| {
-            units::convert(query).map(|c| format!("{} {}", calc::format(c.value), c.unit))
-        })?;
+        let value = calc::eval(query, self.texts.lang)
+            .map(calc::format)
+            .or_else(|| {
+                units::convert(query, self.texts.lang)
+                    .map(|c| format!("{} {}", calc::format(c.value), c.unit))
+            })?;
         Some(Item {
             title: value.clone(),
             subtitle: text::display_safe(query),
@@ -176,10 +202,12 @@ impl Sources<'_> {
             other => other,
         };
         Item {
-            title: text::display_safe(name),
+            title: text::shorten(&text::display_safe(name), MAX_TITLE),
             subtitle: excerpt.map_or_else(|| text::display_safe(folder), str::to_owned),
             tag: if excerpt.is_some() {
                 self.texts.tag_content
+            } else if !dir && runs(name) {
+                self.texts.tag_program
             } else {
                 self.texts.tag_file
             },
@@ -200,44 +228,96 @@ impl Sources<'_> {
 
     fn apps_and_commands(&self, query: &str) -> Vec<(f64, Item)> {
         let mut fuzzy = Fuzzy::new(query);
+        let mut found = self.named_like(|name| fuzzy.score(name));
+        for command in SystemCommand::ALL {
+            let known = |i: &(f64, Item)| i.1.action == Action::System(command);
+            if let Some(name) = command.synonyms().iter().find(|n| fuzzy.begins(n))
+                && !found.iter().any(known)
+            {
+                found.push(self.command(1, name, command));
+            }
+        }
+        found
+    }
+
+    fn named_like(&self, mut score: impl FnMut(&str) -> Option<u32>) -> Vec<(f64, Item)> {
         let mut ranked = Vec::new();
-        let mut add = |score: u32, title: &str, tag, action: Action| {
-            let id = action.usage_id().unwrap_or_default();
-            let icon = match &action {
-                Action::Launch(app) => Some(IconKey::App(app.clone())),
-                _ => None,
-            };
-            let item = Item {
-                title: text::display_safe(title),
-                subtitle: String::new(),
-                tag,
-                action,
-                icon,
-            };
-            ranked.push((self.usage.rank(score, &id, self.now), item));
-        };
         for app in self.apps {
-            if let Some(score) = fuzzy.score(&app.name) {
-                add(
-                    score,
-                    &app.name,
-                    self.texts.tag_app,
-                    Action::Launch(app.clone()),
-                );
+            if let Some(score) = score(&app.name) {
+                let action = Action::Launch(app.clone());
+                let icon = Some(IconKey::App(app.clone()));
+                ranked.push(self.named(score, &app.name, self.texts.tag_app, action, icon));
             }
         }
         for command in SystemCommand::ALL {
             let best = command
                 .names()
                 .into_iter()
-                .filter_map(|n| fuzzy.score(n).map(|s| (s, n)))
+                .filter_map(|n| score(n).map(|s| (s, n)))
                 .max_by_key(|(s, _)| *s);
-            if let Some((score, name)) = best {
-                add(score, name, self.texts.tag_command, Action::System(command));
-            }
+            ranked.extend(best.map(|(score, name)| self.command(score, name, command)));
         }
         ranked
     }
+
+    fn command(&self, score: u32, name: &str, command: SystemCommand) -> (f64, Item) {
+        let action = Action::System(command);
+        self.named(score, name, self.texts.tag_command, action, None)
+    }
+
+    fn named(
+        &self,
+        score: u32,
+        title: &str,
+        tag: &'static str,
+        action: Action,
+        icon: Option<IconKey>,
+    ) -> (f64, Item) {
+        let id = action.usage_id().unwrap_or_default();
+        let item = Item {
+            title: text::display_safe(title),
+            subtitle: String::new(),
+            tag,
+            action,
+            icon,
+        };
+        (self.usage.rank(score, &id, self.now), item)
+    }
+}
+
+/// Vrai si ouvrir ce fichier lance un programme : l'étiquette le dit, car un nom ou une
+/// icône peuvent imiter un document.
+fn runs(name: &str) -> bool {
+    const PROGRAMS: &[&str] = &[
+        "appref-ms",
+        "bat",
+        "chm",
+        "cmd",
+        "com",
+        "cpl",
+        "exe",
+        "hta",
+        "jar",
+        "js",
+        "jse",
+        "lnk",
+        "msc",
+        "msi",
+        "msix",
+        "pif",
+        "ps1",
+        "reg",
+        "scr",
+        "url",
+        "vbe",
+        "vbs",
+        "wsf",
+        "wsh",
+    ];
+    // Windows ignore les points et espaces finaux.
+    let name = name.trim_end_matches(['.', ' ']);
+    let extension = name.rsplit_once('.').map(|(_, e)| e.to_lowercase());
+    extension.is_some_and(|e| PROGRAMS.contains(&e.as_str()))
 }
 
 #[cfg(test)]
@@ -290,6 +370,75 @@ mod tests {
             Action::OpenUrl("https://duckduckgo.com/?q=frfx".into())
         );
         assert!(run("  ", &Usage::default()).is_empty());
+    }
+
+    #[test]
+    fn typing_mistakes_and_synonyms_find_the_app() {
+        let first = |q: &str| run(q, &Usage::default()).remove(0);
+        assert_eq!(first("firefxo").title, "Firefox");
+        assert_eq!(first("wrod").title, "Word");
+        for q in ["éteindre", "power off"] {
+            assert_eq!(first(q).action, Action::System(SystemCommand::ShutDown));
+        }
+        assert_eq!(first("reboot").title, "Reboot");
+    }
+
+    #[test]
+    fn a_file_with_the_word_comes_before_a_typo() {
+        let titles = |query: &str, file: &str| -> Vec<String> {
+            let app = |name: &str| App {
+                name: name.into(),
+                id: name.into(),
+            };
+            let source = Sources {
+                apps: &[app("Paint"), app("Notepad")],
+                config: &Config::default(),
+                usage: &Usage::default(),
+                files: &[FileHit {
+                    path: file.into(),
+                    dir: false,
+                    score: 4990,
+                }],
+                passages: &[],
+                texts: Lang::Fr.texts(),
+                now: 0,
+            };
+            let items = source.results(query);
+            items.into_iter().take(2).map(|i| i.title).collect()
+        };
+        assert_eq!(titles("paie", "paie.pdf"), ["paie.pdf", "Paint"]);
+        assert_eq!(titles("paie", "Fiche de paie.pdf")[1], "Paint");
+        assert_eq!(titles("notes", "notes.txt"), ["notes.txt", "Notepad"]);
+        assert_eq!(titles("reste", "reste.xlsx")[0], "reste.xlsx");
+        assert_eq!(titles("piant", "copiants.txt"), ["Paint", "copiants.txt"]);
+    }
+
+    #[test]
+    fn a_program_cannot_pass_for_a_document() {
+        let texts = Lang::Fr.texts();
+        let shown = |name: &str, dir| {
+            let source = Sources {
+                apps: &[],
+                config: &Config::default(),
+                usage: &Usage::default(),
+                files: &[],
+                passages: &[],
+                texts,
+                now: 0,
+            };
+            let item = source.file(name.as_bytes(), dir, None);
+            (item.title, item.tag)
+        };
+        let name = format!("facture.pdf{}.EXE", " ".repeat(120));
+        assert_eq!(
+            shown(&name, false),
+            ("facture.pdf .EXE".into(), texts.tag_program)
+        );
+        let (title, tag) = shown(&format!("{}.exe", "a".repeat(200)), false);
+        assert!(title.ends_with(".exe") && title.chars().count() == MAX_TITLE);
+        assert_eq!(tag, texts.tag_program);
+        assert_eq!(shown("notes.txt", false).1, texts.tag_file);
+        assert_eq!(shown("vieux.js", true).1, texts.tag_file);
     }
 
     #[test]

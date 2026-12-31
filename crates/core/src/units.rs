@@ -1,5 +1,11 @@
 //! Conversions d'unités hors ligne : « 10 km en miles », « 72 f to c ».
 
+use crate::lang::Lang;
+use crate::number;
+
+/// Aucun nombre utile n'est plus long.
+const MAX_NUMBER: usize = 64;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Dim {
     Length,
@@ -262,14 +268,19 @@ pub struct Conversion {
     pub unit: &'static str,
 }
 
-pub fn convert(input: &str) -> Option<Conversion> {
+pub fn convert(input: &str, lang: Lang) -> Option<Conversion> {
     let input = input.trim();
-    let end = input
-        .char_indices()
-        .find(|(i, c)| !(c.is_ascii_digit() || matches!(c, '.' | ',') || (*i == 0 && *c == '-')))
-        .map(|(i, _)| i)?;
-    let amount: f64 = input[..end].replace(',', ".").parse().ok()?;
-    let words: Vec<&str> = input[end..].split_whitespace().collect();
+    let (negative, input) = match input.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, input),
+    };
+    let chars: Vec<char> = input.chars().take(MAX_NUMBER).collect();
+    let (amount, len) = number::read(&chars, lang)?;
+    let amount: f64 = amount.parse().ok()?;
+    let amount = if negative { -amount } else { amount };
+    let words: Vec<&str> = input[input.char_indices().nth(len)?.0..]
+        .split_whitespace()
+        .collect();
     // Le séparateur n'est jamais le premier mot : « 10 in to cm » reste lisible.
     let split = (1..words.len()).find(|&i| {
         matches!(
@@ -299,7 +310,7 @@ mod tests {
     use super::*;
 
     fn show(s: &str) -> Option<String> {
-        convert(s).map(|c| format!("{} {}", crate::calc::format(c.value), c.unit))
+        convert(s, Lang::Fr).map(|c| format!("{} {}", crate::calc::format(c.value), c.unit))
     }
 
     #[test]
@@ -311,6 +322,7 @@ mod tests {
             ("72 f to c", "22.2222222222 °C"),
             ("-40 °C en °F", "-40 °F"),
             ("1,5 kg en g", "1500 g"),
+            ("1 500 m en km", "1.5 km"),
             ("1Go en Mo", "1000 Mo"),
             ("100 Mb en MB", "12.5 Mo"),
             // Sans la casse exacte, ce sont des octets : personne ne tape « gb » pour des bits.
@@ -326,6 +338,12 @@ mod tests {
         ] {
             assert_eq!(show(input).as_deref(), Some(want), "{input}");
         }
+    }
+
+    #[test]
+    fn english_thousands() {
+        let km = convert("1,500 m to km", Lang::En).unwrap();
+        assert_eq!((km.value, km.unit), (1.5, "km"));
     }
 
     #[test]

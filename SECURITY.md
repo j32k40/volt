@@ -27,7 +27,7 @@ Seule la dernière version publiée reçoit des corrections.
   Vérifiez l'empreinte SHA-256 publiée avec chaque version :
 
   ```powershell
-  Get-FileHash .\volt-1.0.1-setup.exe
+  Get-FileHash .\volt-1.1.0-setup.exe
   ```
 
 Détails : [modèle de menace](docs/THREAT_MODEL.md).

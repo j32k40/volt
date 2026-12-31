@@ -40,7 +40,7 @@ impl Window {
         self.0
     }
 
-    fn hwnd(self) -> HWND {
+    pub(crate) fn hwnd(self) -> HWND {
         HWND(self.0 as *mut _)
     }
 

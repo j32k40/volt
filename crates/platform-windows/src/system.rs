@@ -10,9 +10,13 @@ use windows::Win32::Security::{
     AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
     SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
 };
+use windows::Win32::System::LibraryLoader::{
+    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS, SetSuspendState};
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
 use windows::Win32::System::Shutdown::{
     EWX_LOGOFF, EWX_REBOOT, EWX_SHUTDOWN, EXIT_WINDOWS_FLAGS, ExitWindowsEx, LockWorkStation,
@@ -138,6 +142,14 @@ pub fn on_battery() -> bool {
     unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.ACLineStatus == 0
 }
 
+/// À appeler en premier : ce processus ne cherche plus ses bibliothèques que dans le
+/// dossier de Windows, jamais à côté du programme ou d'un document.
+pub fn load_only_system_libraries() {
+    // SAFETY: appel sans pointeur. Un échec laisse l'ordre de recherche habituel, déjà
+    // limité pour les bibliothèques liées à la compilation.
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
 /// Laisse le processeur aux autres fils, sans ralentir les accès au disque.
 pub fn yield_processor() {
     // SAFETY: agit seulement sur le fil courant. Un échec laisse la priorité normale.
@@ -151,20 +163,78 @@ pub fn enter_background() {
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
 }
 
+/// Vrai si Volt est lancé à l'ouverture de session.
+pub fn starts_with_windows() -> bool {
+    let (Ok(key), Ok(name)) = (wide(RUN_KEY), wide("Volt")) else {
+        return false;
+    };
+    if is_switched_off() {
+        return false;
+    }
+    // SAFETY: chaînes terminées par un zéro ; seule l'existence est demandée.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            None,
+        )
+    }
+    .is_ok()
+}
+
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Choix fait dans le Gestionnaire des tâches ou les Paramètres, qui l'emporte.
+const APPROVED_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+/// Vrai si l'utilisateur a désactivé ce lancement depuis Windows. Le premier octet est alors
+/// impair ; Windows ne documente pas ce format.
+fn is_switched_off() -> bool {
+    let (Ok(key), Ok(name)) = (wide(APPROVED_KEY), wide("Volt")) else {
+        return false;
+    };
+    let mut state = [0u8; 12];
+    let mut len = size_of_val(&state) as u32;
+    // SAFETY: chaînes terminées par un zéro ; le tampon et sa taille vont ensemble.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(state.as_mut_ptr().cast()),
+            Some(&mut len),
+        )
+    };
+    read.is_ok() && len > 0 && state[0] & 1 == 1
+}
+
+/// Retire cette valeur, si elle existe.
+fn delete_value(key: PCWSTR, name: PCWSTR) -> Result<()> {
+    // SAFETY: chaînes terminées par un zéro, vivantes pendant l'appel.
+    let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name) };
+    if status == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        status.ok()
+    }
+}
 
 /// Active ou retire le lancement à l'ouverture de session, pour cet utilisateur.
 pub fn set_start_with_windows(enabled: bool) -> Result<()> {
     let (key, name) = (wide(RUN_KEY)?, wide("Volt")?);
     let (key, name) = (PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()));
+    // Demandé dans Volt : le choix fait auparavant dans Windows ne tient plus.
+    let approved = wide(APPROVED_KEY)?;
+    delete_value(PCWSTR(approved.as_ptr()), name)?;
     if !enabled {
-        // SAFETY: chaînes terminées par un zéro, vivantes pendant l'appel.
-        let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name) };
-        return if status == ERROR_FILE_NOT_FOUND {
-            Ok(())
-        } else {
-            status.ok()
-        };
+        return delete_value(key, name);
     }
     let exe = std::env::current_exe().map_err(Error::from)?;
     // Le chemin de Volt lui-même, entre guillemets : `"` est interdit dans un nom.

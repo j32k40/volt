@@ -8,7 +8,8 @@ mod answer;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    use volt_platform_windows::service;
+    use volt_platform_windows::{service, system};
+    system::load_only_system_libraries();
     let done = match std::env::args().nth(1).as_deref() {
         Some("install") => service::install(),
         Some("uninstall") => service::uninstall(),

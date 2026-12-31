@@ -3,8 +3,12 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use std::path::Path;
+use std::sync::RwLock;
 use volt_core::extraction::{read_request, read_response, write_request, write_response};
 use volt_core::volume::{Reply, Request};
+use volt_index_names::scan::Seen;
+use volt_index_names::{NameIndex, volume};
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(request) = Request::read(&mut &data[..]) {
@@ -16,8 +20,11 @@ fuzz_target!(|data: &[u8]| {
         let mut b = Vec::new();
         reply.write(&mut b).unwrap();
         assert_eq!(Reply::read(&mut &b[..]).unwrap(), reply);
-        let mut index = volt_index_names::NameIndex::new();
-        let _ = volt_index_names::volume::list(&mut index, b'C', &mut &data[..]);
+        let index = RwLock::new(NameIndex::new());
+        let mut seen = Seen::new(&index, Path::new("C:"));
+        if volume::list(&index, b'C', &mut &data[..], &mut seen).is_err() {
+            assert!(index.into_inner().unwrap().is_empty());
+        }
     }
     if let Ok((kind, document)) = read_request(data) {
         let mut b = Vec::new();

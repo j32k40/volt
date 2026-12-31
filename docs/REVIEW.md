@@ -77,25 +77,64 @@ privilèges, évasion du bac à sable ni interblocage trouvés.
 | F2 | haute | après un défilement, la première ligne est choisie mais hors de l'écran | corrigé (1.0.1) |
 | F3 | haute | disque retiré pendant l'indexation : ses documents sont effacés de l'index | corrigé (1.0.1) |
 | F4 | haute | « gb », « mb » lus comme des bits | corrigé (1.0.1) |
-| F5 | moyenne | relectures complètes en boucle si une perte survient pendant une relecture | à corriger |
-| F6 | moyenne | l'arrivée de la liste d'applis efface les passages affichés | à corriger |
-| F7 | moyenne | un clic dans la marge de la barre rend le clavier muet ; Maj+Tab descend | à corriger |
+| F5 | moyenne | relectures complètes en boucle si une perte survient pendant une relecture | corrigé (1.1) |
+| F6 | moyenne | l'arrivée de la liste d'applis efface les passages affichés | corrigé (1.1) |
+| F7 | moyenne | un clic dans la marge de la barre rend le clavier muet ; Maj+Tab descend | corrigé (1.1) |
 | F8 | moyenne | `D:\Notes` couvre `D:\Notes2` | corrigé (1.0.1) |
-| F9 | moyenne | `volumes.rs` : numéro Windows réutilisé, éjection de nouveau refusée | à corriger |
-| F10 | moyenne | Volt figé pendant le choix d'un dossier | à corriger |
-| F11 | moyenne | disque plein : la barre revient devant l'appli lancée | à corriger |
-| F12 | basse | calculatrice : `1,000`, `1 000`, dates, restes infimes | à corriger |
-| F13 | basse | à forte échelle, le bas de la barre sort de l'écran | à corriger |
-| F14 | basse | réglages abîmés perdus en silence ; démarrage automatique mal affiché ; double UAC | à corriger |
-| F15 | basse | fautes de frappe : seule une lettre oubliée est acceptée ; synonymes des commandes | à corriger |
-| T1 | moyenne | `rules.rs` : `Mots de passe.docx`, `mdp.txt`, `client_secret.json`… indexés | à corriger |
-| T2 | moyenne | service resté à une ancienne version si l'UAC est refusé, ou en portable | à corriger |
-| T3 | basse | noms et contenus encore visibles après un retrait d'accès | à corriger |
-| T4 | basse | nom à rallonge d'espaces : un `.exe` peut passer pour un PDF | à corriger |
-| T5 | basse | texte d'un fichier supprimé encore présent dans les fichiers de l'index | à corriger |
-| T6 | basse | service : le nom du canal est libre un instant si les quatre instances se ferment | à corriger |
-| T7 | basse | installation du service : le fichier rouvert peut différer de celui autorisé | à corriger |
-| T8 | basse | icône d'un raccourci sur un serveur, ou d'un `.exe` OneDrive en ligne seulement | à corriger |
-| T9 | info | `LoadLibrary` sans chemin non couvert par `/DEPENDENTLOADFLAG` | à corriger |
-| T10 | info | limite de 256 Mo décompressés : Office seulement, pas PDF | texte à préciser |
-| T11 | info | empreintes publiées au même endroit que les fichiers | à étudier |
+| F9 | moyenne | `volumes.rs` : numéro Windows réutilisé, éjection de nouveau refusée | corrigé (1.1) |
+| F10 | moyenne | Volt figé pendant le choix d'un dossier | corrigé (1.1) |
+| F11 | moyenne | disque plein : la barre revient devant l'appli lancée | corrigé (1.1) |
+| F12 | basse | calculatrice : `1,000`, `1 000`, dates, restes infimes | corrigé (1.1) |
+| F13 | basse | à forte échelle, le bas de la barre sort de l'écran | corrigé (1.1) |
+| F14 | basse | réglages abîmés perdus en silence ; démarrage automatique mal affiché ; double UAC | corrigé (1.1) |
+| F15 | basse | fautes de frappe : seule une lettre oubliée est acceptée ; synonymes des commandes | corrigé (1.1) |
+| T1 | moyenne | `rules.rs` : `Mots de passe.docx`, `mdp.txt`, `client_secret.json`… indexés | corrigé (1.1) |
+| T2 | moyenne | service resté à une ancienne version si l'UAC est refusé, ou en portable | corrigé (1.1) |
+| T3 | basse | noms et contenus encore visibles après un retrait d'accès | corrigé (1.1) |
+| T4 | basse | nom à rallonge d'espaces : un `.exe` peut passer pour un PDF | corrigé (1.1) |
+| T5 | basse | texte d'un fichier supprimé encore présent dans les fichiers de l'index | corrigé (1.1) |
+| T6 | basse | service : le nom du canal est libre un instant si les quatre instances se ferment | corrigé (1.1) |
+| T7 | basse | installation du service : le fichier rouvert peut différer de celui autorisé | accepté : un échange avant l'accord est déjà possible ; modèle de menace précisé |
+| T8 | basse | icône d'un raccourci sur un serveur, ou d'un `.exe` OneDrive en ligne seulement | corrigé pour OneDrive ; menu Démarrer : comme Windows, modèle de menace précisé |
+| T9 | info | `LoadLibrary` sans chemin non couvert par `/DEPENDENTLOADFLAG` | corrigé (1.1) |
+| T10 | info | limite de 256 Mo décompressés : Office seulement, pas PDF | modèle de menace précisé |
+| T11 | info | empreintes publiées au même endroit que les fichiers | accepté : une attestation publierait l'identité du dépôt dans un registre permanent |
+
+# Relecture des performances, sur la v1.0.0
+
+Un relecteur indépendant, avec prototypes et mesures sous Linux. « Avant → après » : mesuré
+de nouveau ici, sur le code retenu.
+
+| N° | Constat | État |
+| --- | --- | --- |
+| P1 | relire les disques remplit un second index, invisible jusqu'à la fin | corrigé (1.1) : relecture dans l'index en service |
+| P2 | contenu : un début commun à des milliers de mots (« mot ») | corrigé (1.1) : p95 61 à 64 → 4 à 6 ms |
+| P3 | première lettre tapée, cachée par la moyenne du banc | corrigé (1.1) : p95 10 à 13 → 6 à 8 ms ; mesurée à part |
+| P4 | contenu enregistré tous les 200 documents | corrigé (1.1) : après 1 s, puis de plus en plus rarement |
+| P5 | 72 octets par nom, dont 30 évitables | reporté : objectif tenu, et le format du fichier changerait |
+| P6 | lire l'écran pour mesurer peut ajouter une image à la mesure | confirmé (1.1) : une lecture prend 15 ms, écran immobile. Mesure d'origine gardée pour comparer les versions, autres mesures ajoutées à part |
+| P7 | un seul fichier créé agrandit l'index d'un huitième | corrigé (1.1) : 7,7 → 1,9 Mo pour un million de noms |
+| P8 | effacer une arborescence parcourt l'index une fois par dossier | corrigé (1.1) : une fois par lot |
+| P9 | contenu : chaque fichier est ouvert pour lire sa date | écarté : la date du listage peut être en retard, un document modifié serait manqué |
+| P10 | lignes de résultats recréées à chaque réponse | écarté : environ 1 ms, pour plus de code |
+| P11 | position redonnée à chaque ouverture | corrigé (1.1) |
+
+## Relecture finale de la v1.1
+
+Un autre relecteur indépendant, sur tout ce qui change depuis la 1.0.1. Aucun constat
+critique. Tous les constats sont corrigés.
+
+| N° | Gravité | Constat | Correction |
+| --- | --- | --- | --- |
+| F1 | haute | avec le service NTFS, des changements perdus n'étaient rattrapés qu'au bout d'une heure | la relecture de contrôle et celle après une perte ont chacune leur heure |
+| F2 | moyenne | « paie » donnait Paint avant `paie.pdf` | une faute de frappe passe après un fichier qui contient bien le mot |
+| F3 | moyenne | texte supprimé parfois encore sur le disque, si tantivy regroupait ses fichiers au même moment | l'effacement attend la fin de ces regroupements, et est retenté après un échec ; essai ajouté |
+| F4 | basse | calculatrice : `1234567890123456 - 1234567890123455` donnait 0 | corrigé |
+| F5 | basse | calculatrice : `1500/10/2` pris pour une date | seules les dates plausibles sont écartées |
+| F6 | basse | noms fantômes si un dossier est remplacé pendant une relecture | l'état du disque aux deux endroits est relu ; essai ajouté |
+| F7 | basse | un disque dont le suivi s'arrête pendant une relecture était oublié | ses noms sont gardés, et il est relu au lancement suivant |
+| F8 | basse | installer le service pendant la première lecture retardait son usage | corrigé |
+| F9 | basse | un client local pouvait occuper le service au-delà de la limite de temps | limite revue à chaque lecture |
+| F10 | basse | démarrage avec Windows affiché actif alors que Windows l'avait désactivé | corrigé, essai ajouté |
+
+F1, F7, F8 et F9 sont corrigés par relecture du code, sans essai dédié.

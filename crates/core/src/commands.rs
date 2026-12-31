@@ -40,6 +40,18 @@ impl SystemCommand {
         }
     }
 
+    /// Autres noms, reconnus seulement par leur début : en recherche approchée, ils
+    /// s'inviteraient dans trop de résultats.
+    pub fn synonyms(self) -> &'static [&'static str] {
+        match self {
+            Self::Lock => &[],
+            Self::Sleep => &["Veille", "Suspend"],
+            Self::SignOut => &["Fermer la session", "Log out", "Log off"],
+            Self::Restart => &["Reboot"],
+            Self::ShutDown => &["Éteindre", "Power off"],
+        }
+    }
+
     /// Ces commandes ferment la session : un travail non enregistré peut être perdu.
     pub fn needs_confirmation(self) -> bool {
         matches!(self, Self::SignOut | Self::Restart | Self::ShutDown)

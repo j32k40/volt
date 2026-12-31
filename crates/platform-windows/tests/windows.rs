@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use volt_core::hotkey::Hotkey;
 use volt_platform_windows::hotkey::{HotkeyError, HotkeyListener};
-use volt_platform_windows::{apps, com::Com, icon, instance, shell, window};
+use volt_platform_windows::{apps, com::Com, icon, instance, shell, system, window};
 
 #[test]
 fn taken_hotkey_is_reported_then_released() {
@@ -281,4 +281,27 @@ fn a_drive_that_comes_and_goes_is_followed() {
     changed.recv_timeout(limit).expect("départ non annoncé");
     assert!(!drives::local().iter().any(|d| d == root));
     drop(watcher);
+}
+
+#[test]
+fn startup_switched_off_in_windows_is_seen() {
+    // Change le démarrage de la session : seulement sur une machine d'essai.
+    if std::env::var_os("CI").is_none() {
+        return;
+    }
+    system::set_start_with_windows(true).unwrap();
+    assert!(system::starts_with_windows());
+    // Comme le Gestionnaire des tâches.
+    let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    let mut reg = std::process::Command::new("reg");
+    reg.args(["add", key, "/v", "Volt", "/t", "REG_BINARY", "/d"]);
+    let done = reg
+        .args(["030000000000000000000000", "/f"])
+        .status()
+        .unwrap();
+    assert!(done.success() && !system::starts_with_windows());
+    system::set_start_with_windows(true).unwrap();
+    assert!(system::starts_with_windows());
+    system::set_start_with_windows(false).unwrap();
+    assert!(!system::starts_with_windows());
 }
