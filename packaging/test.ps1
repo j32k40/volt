@@ -9,18 +9,24 @@ $data = "$env:LOCALAPPDATA\Volt"
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $setup = (Get-Item 'target\dist\volt-*-setup.exe').FullName
 
+function Note([string] $what) {
+    "$(Get-Date -Format HH:mm:ss) $env:TOUR $what" | Set-Content "$env:PUBLIC\etape.txt"
+}
 function Check([string] $what, [bool] $ok) {
+    Note "apres: $what"
     if (-not $ok) { throw "ÉCHEC : $what" }
     # L'heure et la mémoire libre aident à comprendre une machine qui se fige.
     $free = [int]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB)
     Write-Host "ok : $what [$(Get-Date -Format HH:mm:ss), $free Mo libres]"
 }
 function Run([string] $file, [string[]] $arguments) {
+    Note "pendant: $(Split-Path $file -Leaf) $($arguments[0])"
     $p = Start-Process $file $arguments -PassThru
     if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "ÉCHEC : $file $arguments ne se termine pas" }
     Check "$(Split-Path $file -Leaf) $arguments (code $($p.ExitCode))" ($p.ExitCode -eq 0)
 }
 function WaitUntil([string] $what, [scriptblock] $test) {
+    Note "attente: $what"
     $limit = (Get-Date).AddSeconds(120)
     while (-not (& $test)) {
         if ((Get-Date) -gt $limit) { throw "ÉCHEC : délai dépassé, $what" }

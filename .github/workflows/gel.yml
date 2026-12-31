@@ -1,0 +1,45 @@
+name: essai de gel
+on:
+  push:
+    branches: [essai/gel]
+permissions:
+  actions: read
+  statuses: write
+jobs:
+  gel:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fichiers de la v1.1.0 déjà construits
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52904041188 -R $env:GITHUB_REPOSITORY -n volt -D target/dist
+      - name: Installation et désinstallation, en boucle
+        timeout-minutes: 14
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          $beat = Start-Process pwsh '-NoProfile', '-File', 'packaging/battement.ps1' -PassThru -WindowStyle Hidden
+          $end = (Get-Date).AddMinutes(11)
+          $n = 0
+          try {
+            while ((Get-Date) -lt $end) {
+              $n++
+              $env:TOUR = "tour $n"
+              Write-Host "=== tour $n"
+              packaging/test.ps1
+            }
+          } finally {
+            Stop-Process $beat -ErrorAction Ignore
+            Get-Content "$env:PUBLIC\battement.txt" -ErrorAction Ignore
+          }
