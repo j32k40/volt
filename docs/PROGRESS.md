@@ -11,7 +11,7 @@ entièrement verte. Fichiers retéléchargés, empreintes SHA-256 vérifiées. L
 `v1.0.0` existe, sans fichiers (décision 26 dans [DECISIONS.md](DECISIONS.md)).
 
 **v1.1** : code terminé, branche `v1.1`
-([demande de fusion 1](https://github.com/j32k40/volt/pull/1)). Pas encore validée.
+([demande de fusion 1](https://github.com/j32k40/volt/pull/1)). Publication retenue : voir le blocage ci-dessous.
 
 | Partie | Sous Windows (GitHub Actions) |
 | --- | --- |
@@ -25,12 +25,41 @@ entièrement verte. Fichiers retéléchargés, empreintes SHA-256 vérifiées. L
 | Disque branché puis retiré | réussi, avec un disque virtuel |
 | Installateur, mise à jour, désinstallation, version portable | réussi |
 
+## Blocage : machines Windows figées
+
+**La v1.1 n'est pas publiée, et la 1.0.1 est probablement concernée aussi.** Pendant les
+essais d'installation, 7 machines de GitHub sur environ 200 se sont figées entièrement :
+aucun redémarrage constaté, réseau jamais revenu. Cause exacte inconnue.
+
+| Essai (premier passage sur une machine neuve) | Machines figées |
+| --- | --- |
+| CI, étape d'installation | 2 sur environ 15 |
+| Même parcours, en boucle ou répété | 4 sur 91 |
+| Même parcours, la moitié sans service NTFS, étapes localisées | 1 sur 96, **sans service** |
+| Même parcours, avec un court délai avant chaque étape | 0 sur 100 |
+| Même lecture du disque par un autre programme, Volt fermé | 0 sur 80 |
+
+- Le gel le mieux localisé survient moins de 2 secondes environ après le début de la mise à
+  jour, quand l'installateur demande à Volt de se fermer, juste après l'enregistrement de
+  l'index des noms. Les autres sont compatibles avec ce moment, sans le prouver.
+- Le service NTFS n'est pas nécessaire au gel.
+- Aucun gel vu aux passages suivants sur une même machine, soit plus de 300.
+- Ces écarts restent fragiles : avec 3,5 % de gels, 0 sur 80 arrive par hasard 6 fois sur
+  100, et 0 sur 100, 3 fois sur 100. Volt est suspect, pas encore coupable.
+- Piste à essayer : à la fermeture, arrêter dans l'ordre la surveillance des disques et
+  l'indexation, au lieu de laisser Windows couper les fils en cours. Il faut environ 300
+  passages sans gel pour conclure.
+
+Outils de l'enquête : branche `essai/gel`.
+
 ## Où reprendre
 
-1. v1.1 : CI verte sur la branche `v1.1`, relecture indépendante finale, mesures comparées
-   à celles de la 1.0.1, puis fusion, étiquette `v1.1.0` et contrôle des fichiers.
-2. v1.2, puis v1.3 : branches locales `v1.2` et `v1.3`, à ne pousser qu'une fois la version
-   précédente publiée. Rien de leur code n'a encore tourné sous Windows.
+1. Lever le blocage ci-dessus. Aucune version n'est publiée d'ici là.
+2. v1.1 : CI verte sur la branche `v1.1` (exécution 52904041188), relecture finale faite.
+   Restent la fusion, l'étiquette `v1.1.0` et le contrôle des fichiers.
+3. v1.2, puis v1.3 : branches locales `v1.2` et `v1.3`, relues et corrigées, à ne pousser
+   qu'une fois la version précédente publiée. Rien de leur code n'a encore tourné sous
+   Windows.
 
 ## Mesures
 
