@@ -12,7 +12,8 @@ flowchart LR
 ```
 
 - **`volt.exe`** tourne sous le compte de l'utilisateur, sans élévation.
-- **`volt-extract.exe`** lit les PDF et fichiers Office, sans aucun droit.
+- **`volt-extract.exe`** lit les PDF, les fichiers Office et le texte des images, sans aucun
+  droit.
 - **`volt-service.exe`** n'existe que si l'utilisateur active l'indexation rapide.
 
 ## Crates
@@ -22,7 +23,7 @@ flowchart LR
 | `core` | recherche approchée, usage, calculs, unités, web, réglages, textes, protocoles | Linux et Windows |
 | `index-names` | index des noms, format disque, parcours, changements | Linux et Windows |
 | `index-content` | index du contenu (tantivy), exclusions, extraits | Linux et Windows |
-| `extract` | texte des PDF, docx, pptx et xlsx | Linux et Windows |
+| `extract` | texte des PDF, docx, pptx, xlsx et images | Linux et Windows, images sous Windows |
 | `service` | service NTFS | Windows |
 | `platform-windows` | tous les appels à Windows, seule crate avec de l'`unsafe` | Windows |
 | `ui` | fenêtres Slint | Windows |
@@ -46,6 +47,7 @@ flowchart LR
 | `volt-content` | index du contenu, en priorité basse, en pause sur batterie |
 | `volt-clipboard` | apprend chaque copie, si l'historique est activé |
 | `volt-typing` | suit la frappe, s'il y a des raccourcis de texte |
+| `volt-ocr` | lit l'image copiée, à la demande |
 | `volt-instance` | attend un second lancement ou une demande de fermeture |
 
 Tous attendent un événement : aucun ne se réveille quand il n'y a rien à faire,

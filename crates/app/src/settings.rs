@@ -45,6 +45,7 @@ pub fn open(
         .collect();
     ui.set_texts(lines.join("\n").into());
     ui.set_clipboard(config.clipboard_history);
+    ui.set_images(config.read_images);
     let folders: Rc<VecModel<SharedString>> = Rc::new(
         config
             .content_folders
@@ -138,6 +139,7 @@ fn read(ui: &Settings, t: &Texts) -> Result<Config, String> {
         web_shortcuts: shortcuts(&ui.get_shortcuts(), t)?,
         text_shortcuts: text_shortcuts(&ui.get_texts(), t)?,
         clipboard_history: ui.get_clipboard(),
+        read_images: ui.get_images(),
         content_folders: ui.get_folders().iter().map(String::from).collect(),
     })
 }
@@ -196,6 +198,8 @@ fn texts(t: &Texts) -> SettingsTexts {
         texts_help: t.set_texts_help.into(),
         clipboard: t.set_clipboard.into(),
         clipboard_help: t.set_clipboard_help.into(),
+        images: t.set_images.into(),
+        images_help: t.set_images_help.into(),
         folders: t.set_folders.into(),
         folders_help: t.set_folders_help.into(),
         add: t.add_folder.into(),

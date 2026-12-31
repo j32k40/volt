@@ -6,6 +6,9 @@ use volt_core::text::fold;
 /// Au-delà, un fichier texte est presque toujours un journal ou des données.
 pub const MAX_TEXT_FILE: u64 = 4 << 20;
 
+/// En dessous, une image est une icône ou un élément de décor.
+pub const MIN_IMAGE: u64 = 4 << 10;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Text,
@@ -198,7 +201,8 @@ pub fn classify(path: &str, size: u64) -> Option<Source> {
     if let Some(kind) = Kind::from_extension(ext) {
         // « ~$rapport.docx » : verrou d'Office, pas un document.
         let fits = size <= volt_core::extraction::MAX_DOCUMENT as u64;
-        return (fits && !name.starts_with("~$")).then_some(Source::Document(kind));
+        let useful = kind != Kind::Image || size >= MIN_IMAGE;
+        return (fits && useful && !name.starts_with("~$")).then_some(Source::Document(kind));
     }
     (size <= MAX_TEXT_FILE && TEXT.binary_search(&ext).is_ok()).then_some(Source::Text)
 }
@@ -229,6 +233,11 @@ mod tests {
             classify(r"C:\a\Rapport.PDF", 10),
             Some(Source::Document(Kind::Pdf))
         );
+        let screenshot = r"C:\a\Capture d’écran 1.png";
+        let image = Some(Source::Document(Kind::Image));
+        assert_eq!(classify(screenshot, 80_000), image);
+        assert_eq!(classify(screenshot, 900), None);
+        assert_eq!(classify(r"C:\a\mdp wifi.jpg", 80_000), None);
         assert_eq!(classify(r"C:\a\film.mkv", 10), None);
         assert_eq!(classify(r"C:\a\sans-extension", 10), None);
         assert_eq!(classify(r"C:\a\~$Rapport.docx", 10), None);

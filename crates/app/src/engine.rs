@@ -32,6 +32,8 @@ pub enum Action {
     Paste(String),
     /// À exécuter seulement après confirmation si la commande l'exige.
     System(SystemCommand),
+    /// Copie le texte de l'image qui est dans le presse-papiers.
+    ReadImage,
     /// Montre l'historique du presse-papiers.
     Browse,
     /// Vide l'historique, après confirmation.
@@ -83,6 +85,7 @@ impl Action {
             | Self::Copy(_)
             | Self::Reveal(_)
             | Self::Paste(_)
+            | Self::ReadImage
             | Self::Browse
             | Self::ClearHistory
             | Self::Settings
@@ -353,11 +356,28 @@ impl Sources<'_> {
                 found.push(self.command(1, name, command));
             }
         }
-        let browse = |name: &&str| fuzzy.begins(name);
-        if ["Presse-papiers", "Clipboard"].iter().any(browse) {
-            let texts = self.texts;
-            let item = self.named(1, texts.clipboard, texts.tag_command, Action::Browse, None);
-            found.push(item);
+        let texts = self.texts;
+        let others: [(&[&str], _, _); 2] = [
+            (
+                &["Presse-papiers", "Clipboard"],
+                texts.clipboard,
+                Action::Browse,
+            ),
+            (
+                &["OCR", texts.read_image],
+                texts.read_image,
+                Action::ReadImage,
+            ),
+        ];
+        for (names, title, action) in others {
+            if let Some(name) = names.iter().find(|name| fuzzy.begins(name)) {
+                // « texte » seul cherche plutôt une appli ou un fichier.
+                let score = match action {
+                    Action::ReadImage if *name != "OCR" && !query.contains(' ') => continue,
+                    _ => fuzzy.score(name).unwrap_or(1),
+                };
+                found.push(self.named(score, title, texts.tag_command, action, None));
+            }
         }
         found
     }
@@ -661,6 +681,13 @@ mod tests {
         assert_eq!(ask("pp rien", Some(&history))[0].action, Action::Nothing);
         assert_eq!(ask("cb", None)[0].action, Action::Settings);
         assert_eq!(ask("presse", None)[0].action, Action::Browse);
+        assert_eq!(ask("ocr", None)[0].action, Action::ReadImage);
+        assert_eq!(ask("texte de", None)[0].action, Action::ReadImage);
+        assert!(
+            !ask("texte", None)
+                .iter()
+                .any(|i| i.action == Action::ReadImage)
+        );
         assert_eq!(ask("cdt", None)[0].title, "Cordialement");
     }
 

@@ -8,6 +8,7 @@
 use crate::handle::Handle;
 use crate::{Error, Result, acl, wide};
 use std::fs::File;
+use std::io::ErrorKind;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
@@ -34,10 +35,11 @@ use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, IDLE_PRIORITY_CLASS,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, NORMAL_PRIORITY_CLASS,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute, WaitForSingleObject,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute,
+    WaitForSingleObject,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -50,6 +52,8 @@ pub struct Limits {
     /// Délai réel, plus long : sur une machine chargée, le processus attend son tour.
     pub time: Duration,
     pub memory: usize,
+    /// Vrai si l'utilisateur n'attend pas : tout le reste passe avant.
+    pub background: bool,
 }
 
 /// Le texte n'a pas pu être lu, sans que le document soit forcément en cause.
@@ -59,6 +63,8 @@ pub enum Failure {
     Sandbox(Error),
     /// Délai réel dépassé.
     TimedOut,
+    /// Windows n'a aucune langue de reconnaissance : aucune image ne peut être lue.
+    NoOcr,
 }
 
 impl From<Error> for Failure {
@@ -73,6 +79,7 @@ impl Default for Limits {
             cpu: Duration::from_secs(20),
             time: Duration::from_secs(120),
             memory: 512 << 20,
+            background: true,
         }
     }
 }
@@ -169,9 +176,18 @@ impl Extractor {
                 (Some(e), _) => Err(e.into()),
                 (None, Err(_)) => Err(Failure::TimedOut),
                 (None, Ok(Ok(text))) => Ok(text),
+                (None, Ok(Err(e))) if e.kind() == ErrorKind::Unsupported => Err(Failure::NoOcr),
                 (None, _) => Ok(None),
             }
         })
+    }
+
+    fn priority(&self) -> PROCESS_CREATION_FLAGS {
+        if self.limits.background {
+            IDLE_PRIORITY_CLASS
+        } else {
+            NORMAL_PRIORITY_CLASS
+        }
     }
 
     fn job(&self) -> Result<Handle> {
@@ -185,7 +201,7 @@ impl Extractor {
         limits.BasicLimitInformation.PerProcessUserTimeLimit =
             i64::try_from(self.limits.cpu.as_nanos() / 100).unwrap_or(i64::MAX);
         limits.BasicLimitInformation.ActiveProcessLimit = 1;
-        limits.BasicLimitInformation.PriorityClass = IDLE_PRIORITY_CLASS.0;
+        limits.BasicLimitInformation.PriorityClass = self.priority().0;
         limits.JobMemoryLimit = self.limits.memory;
         // Toutes les restrictions d'interface : presse-papiers, bureau, raccourcis…
         let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
@@ -238,7 +254,12 @@ impl Extractor {
         // Rien sur l'utilisateur n'est transmis. Pour un AppContainer, Windows exige
         // LOCALAPPDATA, dont il tire aussi TEMP : cette valeur ne révèle rien, et le
         // processus n'a accès qu'au dossier vide que Windows réserve à ce conteneur.
-        let environment: Vec<u16> = "LOCALAPPDATA=C:\\Windows\0\0".encode_utf16().collect();
+        // Son moteur OCR cherche ses langues d'après le dossier de Windows.
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let environment: Vec<u16> =
+            format!("LOCALAPPDATA={root}\0SystemRoot={root}\0windir={root}\0\0")
+                .encode_utf16()
+                .collect();
         let mut info = PROCESS_INFORMATION::default();
         // SAFETY: `exe` se termine par un zéro et est passé comme programme, sans
         // ligne de commande. Les attributs, et tout ce qu'ils désignent, vivent
@@ -253,7 +274,7 @@ impl Extractor {
                 EXTENDED_STARTUPINFO_PRESENT
                     | CREATE_NO_WINDOW
                     | CREATE_UNICODE_ENVIRONMENT
-                    | IDLE_PRIORITY_CLASS,
+                    | self.priority(),
                 Some(environment.as_ptr().cast()),
                 None,
                 (&raw const startup).cast(),

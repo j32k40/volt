@@ -1,6 +1,6 @@
 //! Met l'index à jour par rapport au disque, fichier par fichier.
 
-use crate::index::{ContentIndex, Stamp};
+use crate::index::{ContentIndex, Stamp, Update};
 use crate::rules::{self, Source};
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
@@ -20,8 +20,28 @@ const MAX_BATCH: usize = 2_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Complete,
+    /// Il reste seulement des images à lire.
+    ImagesLeft,
     /// Arrêté par `go_on`. La prochaine mise à jour reprendra le reste.
     Interrupted,
+}
+
+/// Que faire des images trouvées.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Images {
+    Read,
+    /// Impossible de les lire pour l'instant : garder ce qui est connu.
+    Keep,
+    /// Refusées par l'utilisateur : oublier ce qui est connu.
+    Forget,
+}
+
+/// Étape en cours. Lire des milliers d'images prend des heures : elles laissent passer les
+/// documents qui changent entre-temps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Documents,
+    Images,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -31,27 +51,40 @@ pub struct Report {
     pub removed: usize,
 }
 
-/// `skip` est le dossier de Volt : l'indexer changerait l'index, sans fin.
-/// `extract` lit un PDF ou un fichier Office, dans un processus isolé, et donne
+/// Ce que l'index doit contenir.
+#[derive(Clone, Copy, Debug)]
+pub struct Scope<'a> {
+    pub folders: &'a [PathBuf],
+    /// Dossier de Volt : l'indexer changerait l'index, sans fin.
+    pub skip: &'a Path,
+    pub images: Images,
+    /// Effacer aussi du disque les anciennes versions des documents modifiés.
+    pub clean: bool,
+}
+
+/// `extract` lit un PDF, un fichier Office ou une image, dans un processus isolé, et donne
 /// `None` si le document est illisible. `go_on` est
-/// consulté avant chaque fichier : il peut attendre (batterie) ou arrêter.
+/// consulté avant chaque fichier : il peut attendre (batterie) ou arrêter. Au moins une image
+/// est lue avant l'étape `Images`, pour avancer même si un document change sans arrêt.
 pub fn sync(
     index: &ContentIndex,
-    folders: &[PathBuf],
-    skip: &Path,
+    scope: Scope,
     extract: &dyn Fn(Kind, &[u8]) -> Extracted,
-    go_on: &dyn Fn() -> bool,
+    go_on: &dyn Fn(Step) -> bool,
 ) -> tantivy::Result<Report> {
     let mut known = index.known()?;
-    let mut update = index.update()?;
-    let mut report = Report {
-        outcome: Outcome::Complete,
-        indexed: 0,
-        removed: 0,
-    };
+    let Scope {
+        folders,
+        skip,
+        images,
+        clean,
+    } = scope;
+    let mut batches = Batches::new(index.update()?);
+    let mut removed = 0;
+    // Lire une image prend une seconde environ : tout le reste passe avant.
+    let mut last: Vec<(PathBuf, Stamp)> = Vec::new();
     let mut pending: Vec<PathBuf> = folders.to_vec();
     let mut visited = HashSet::new();
-    let (mut batch, mut pause, mut last_commit) = (0, FIRST_COMMIT, Instant::now());
     // Dossiers illisibles pour l'instant, comme ceux d'un disque débranché : leur contenu
     // déjà indexé est conservé. Celui d'un dossier devenu interdit est oublié.
     let mut unreadable: Vec<Vec<u8>> = Vec::new();
@@ -71,10 +104,8 @@ pub fn sync(
             }
         };
         for entry in entries {
-            if !go_on() {
-                update.commit()?;
-                report.outcome = Outcome::Interrupted;
-                return Ok(report);
+            if !go_on(Step::Documents) {
+                return batches.stop(Outcome::Interrupted, removed);
             }
             // Listage interrompu : ce qui n'a pas été vu n'est pas supprimé pour autant.
             let Ok(entry) = entry else {
@@ -102,25 +133,21 @@ pub fn sync(
             let Some(source) = rules::classify(&path.to_string_lossy(), meta.len()) else {
                 continue;
             };
-            let key = path_bytes(&path);
-            let stamp = stamp(&meta);
-            if known.remove(&key) == Some(stamp) {
+            let is_image = source == Source::Document(Kind::Image);
+            if is_image && images != Images::Read {
+                if images == Images::Keep {
+                    known.remove(&path_bytes(&path));
+                }
                 continue;
             }
-            // Un document illisible est retenu avec un texte vide : il ne sera pas
-            // réessayé tant qu'il n'a pas changé.
-            let Ok(body) = read(&path, source, extract) else {
+            let stamp = stamp(&meta);
+            if known.remove(&path_bytes(&path)) == Some(stamp) {
                 continue;
-            };
-            let body = body.unwrap_or_default();
-            update.put(&key, stamp, &body)?;
-            report.indexed += 1;
-            batch += 1;
-            if batch >= MAX_BATCH || last_commit.elapsed() >= pause {
-                update.commit()?;
-                batch = 0;
-                pause = (pause * 2).min(MAX_COMMIT);
-                last_commit = Instant::now();
+            }
+            if is_image {
+                last.push((path, stamp));
+            } else {
+                batches.put(&path, stamp, read(&path, source, extract))?;
             }
         }
     }
@@ -132,24 +159,104 @@ pub fn sync(
     unreadable.extend(gone.map(|dir| path_bytes(dir)));
     for path in known.into_keys() {
         if !unreadable.iter().any(|dir| is_inside(&path, dir)) {
-            update.remove(&path);
-            report.removed += 1;
+            batches.update.remove(&path);
+            removed += 1;
         }
     }
     // Sans changement, ne rien écrire : cela réveillerait la surveillance du dossier
     // s'il contient aussi l'index.
-    if report.indexed + report.removed > 0 {
-        update.commit()?;
+    if batches.indexed + removed > 0 {
+        batches.commit()?;
     }
-    if report.removed > 0 {
-        update.erase_removed()?;
+    if removed > 0 || clean {
+        batches.update.erase_removed()?;
+        batches.update = index.update()?;
     }
-    Ok(report)
+    for (n, (path, stamp)) in last.into_iter().enumerate() {
+        let step = if n == 0 {
+            Step::Documents
+        } else {
+            Step::Images
+        };
+        if !go_on(step) {
+            return batches.stop(Outcome::ImagesLeft, removed);
+        }
+        let text = read(&path, Source::Document(Kind::Image), extract);
+        batches.put(&path, stamp, text)?;
+    }
+    if batches.waiting > 0 {
+        batches.commit()?;
+    }
+    Ok(Report {
+        outcome: Outcome::Complete,
+        indexed: batches.indexed,
+        removed,
+    })
+}
+
+/// Textes ajoutés à l'index, enregistrés par lots.
+struct Batches<'a> {
+    update: Update<'a>,
+    indexed: usize,
+    waiting: usize,
+    pause: Duration,
+    last_commit: Instant,
+}
+
+impl<'a> Batches<'a> {
+    fn new(update: Update<'a>) -> Self {
+        Self {
+            update,
+            indexed: 0,
+            waiting: 0,
+            pause: FIRST_COMMIT,
+            last_commit: Instant::now(),
+        }
+    }
+
+    fn put(&mut self, path: &Path, stamp: Stamp, text: Extracted) -> tantivy::Result<()> {
+        // Un document illisible est retenu avec un texte vide : il ne sera pas
+        // réessayé tant qu'il n'a pas changé.
+        let Ok(text) = text else {
+            return Ok(());
+        };
+        self.update
+            .put(&path_bytes(path), stamp, &text.unwrap_or_default())?;
+        self.indexed += 1;
+        self.waiting += 1;
+        if self.waiting >= MAX_BATCH || self.last_commit.elapsed() >= self.pause {
+            self.commit()?;
+            self.pause = (self.pause * 2).min(MAX_COMMIT);
+        }
+        Ok(())
+    }
+
+    fn commit(&mut self) -> tantivy::Result<()> {
+        self.update.commit()?;
+        self.waiting = 0;
+        self.last_commit = Instant::now();
+        Ok(())
+    }
+
+    fn stop(mut self, outcome: Outcome, removed: usize) -> tantivy::Result<Report> {
+        self.commit()?;
+        Ok(Report {
+            outcome,
+            indexed: self.indexed,
+            removed,
+        })
+    }
 }
 
 /// Vrai si ce changement dans `folder`, l'un des dossiers choisis, peut modifier l'index :
 /// le reste ne déclenche rien.
-pub fn concerns(index: &ContentIndex, folder: &Path, skip: &Path, change: &Change) -> bool {
+pub fn concerns(
+    index: &ContentIndex,
+    folder: &Path,
+    skip: &Path,
+    images: bool,
+    change: &Change,
+) -> bool {
     let wanted = |path: &Path| {
         !path.starts_with(skip)
             // Ce qui est au-dessus du dossier choisi ne compte pas : l'utilisateur a pu
@@ -159,8 +266,11 @@ pub fn concerns(index: &ContentIndex, folder: &Path, skip: &Path, change: &Chang
                 .take_while(|dir| dir.starts_with(folder))
                 .any(|dir| rules::skip_folder(&dir.to_string_lossy()))
     };
-    // La taille n'est pas connue ici : toute taille acceptée convient.
-    let readable = |path: &Path| rules::classify(&path.to_string_lossy(), 1).is_some();
+    // La taille n'est pas connue ici : celle-ci est acceptée pour tous les genres.
+    let readable = |path: &Path| {
+        rules::classify(&path.to_string_lossy(), rules::MIN_IMAGE)
+            .is_some_and(|source| images || source != Source::Document(Kind::Image))
+    };
     let arrived = |path: &Path| {
         wanted(path) && (readable(path) || fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()))
     };
@@ -267,7 +377,23 @@ fn is_unwanted(meta: &Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+
+    fn sync(
+        index: &ContentIndex,
+        folders: &[PathBuf],
+        skip: &Path,
+        extract: &dyn Fn(Kind, &[u8]) -> Extracted,
+        go_on: &dyn Fn() -> bool,
+    ) -> tantivy::Result<Report> {
+        let scope = Scope {
+            folders,
+            skip,
+            images: Images::Read,
+            clean: false,
+        };
+        super::sync(index, scope, extract, &|_| go_on())
+    }
 
     fn all(index: &ContentIndex, dir: &Path) -> Report {
         sync(
@@ -390,6 +516,39 @@ mod tests {
     }
 
     #[test]
+    fn images_are_read_last_and_forgotten_when_unwanted() {
+        let (tmp, index) = setup();
+        let docs = [tmp.path().join("docs")];
+        fs::write(docs[0].join("0.png"), [b'a'; 5_000]).unwrap();
+        fs::write(docs[0].join("icone.png"), b"petite").unwrap();
+        let order = RefCell::new(Vec::new());
+        let read = |images| {
+            let scope = Scope {
+                folders: &docs,
+                skip: Path::new(""),
+                images,
+                clean: false,
+            };
+            let extract = |kind, _: &[u8]| {
+                order.borrow_mut().push(kind);
+                Ok(Some("facture".into()))
+            };
+            super::sync(&index, scope, &extract, &|_| true).unwrap()
+        };
+        let on = || read(Images::Read).indexed;
+        assert_eq!((on(), on()), (7, 0));
+        assert_eq!(*order.borrow(), [Kind::Pdf, Kind::Image]);
+        assert_eq!(found(&index, "facture"), ["0.png", "c.pdf"]);
+        assert_eq!(
+            (read(Images::Keep).removed, found(&index, "facture").len()),
+            (0, 2)
+        );
+        let off = read(Images::Forget);
+        assert_eq!((off.indexed, off.removed), (0, 1));
+        assert_eq!(found(&index, "facture"), ["c.pdf"]);
+    }
+
+    #[test]
     fn a_missing_folder_does_not_erase_its_documents() {
         let (tmp, index) = setup();
         all(&index, tmp.path());
@@ -498,6 +657,38 @@ mod tests {
     }
 
     #[test]
+    fn a_document_does_not_wait_for_all_the_images() {
+        let (tmp, index) = setup();
+        let docs = [tmp.path().join("docs")];
+        for n in 0..10 {
+            fs::write(docs[0].join(format!("{n}.png")), vec![n; 5_000]).unwrap();
+        }
+        let read = Cell::new(0);
+        let pass = |clean| {
+            let scope = Scope {
+                folders: &docs,
+                skip: Path::new(""),
+                images: Images::Read,
+                clean,
+            };
+            let extract = |kind, _: &[u8]| {
+                read.set(read.get() + usize::from(kind == Kind::Image));
+                Ok(Some("facture".into()))
+            };
+            // Un document change pendant la lecture des images.
+            super::sync(&index, scope, &extract, &|step| step == Step::Documents).unwrap()
+        };
+        assert_eq!((pass(true).outcome, read.get()), (Outcome::ImagesLeft, 1));
+        fs::write(docs[0].join("nouveau.txt"), "urgent").unwrap();
+        fs::remove_file(docs[0].join("a.txt")).unwrap();
+        let second = pass(false);
+        assert_eq!((second.removed, read.get()), (1, 2));
+        assert_eq!(found(&index, "urgent"), ["nouveau.txt"]);
+        while pass(false).outcome == Outcome::ImagesLeft {}
+        assert_eq!(read.get(), 10);
+    }
+
+    #[test]
     fn choosing_the_whole_profile_does_not_loop() {
         let (tmp, index) = setup();
         let all = [tmp.path().to_owned()];
@@ -511,7 +702,7 @@ mod tests {
         assert_eq!(meta().unwrap(), before);
 
         let docs = tmp.path().join("docs");
-        let concerned = |change| concerns(&index, tmp.path(), &skip, &change);
+        let concerned = |change| concerns(&index, tmp.path(), &skip, true, &change);
         assert!(concerned(Change::Modified(docs.join("a.txt"))));
         assert!(concerned(Change::Removed(docs.join("a.txt"))));
         assert!(concerned(Change::Removed(docs.join("sous"))));
@@ -525,10 +716,14 @@ mod tests {
         assert!(!concerned(Change::Removed(docs.join("a.tx"))));
         assert!(!concerned(Change::Added(docs.join("sous/.ssh/config.txt"))));
 
+        let photo = Change::Modified(docs.join("photo.png"));
+        assert!(concerns(&index, tmp.path(), &skip, true, &photo));
+        assert!(!concerns(&index, tmp.path(), &skip, false, &photo));
+
         // Un dossier choisi dans AppData est suivi comme un autre.
         let chosen = tmp.path().join("AppData/Local/Notes");
         let note = Change::Modified(chosen.join("a.txt"));
-        assert!(concerns(&index, &chosen, &skip, &note));
+        assert!(concerns(&index, &chosen, &skip, true, &note));
         assert!(!concerned(note));
     }
 

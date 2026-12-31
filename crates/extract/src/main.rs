@@ -5,7 +5,7 @@
 
 use std::io::{stdin, stdout};
 use std::process::ExitCode;
-use volt_core::extraction::{read_request, write_response};
+use volt_core::extraction::{read_request, write_no_ocr, write_response};
 
 fn main() -> ExitCode {
     // Une panique d'analyseur est un document illisible, pas un message à afficher.
@@ -13,8 +13,13 @@ fn main() -> ExitCode {
     let Ok((kind, document)) = read_request(stdin().lock()) else {
         return ExitCode::from(2);
     };
-    let text = std::panic::catch_unwind(|| volt_extract::extract(kind, &document)).unwrap_or(None);
-    match write_response(stdout().lock(), text.as_deref()) {
+    let text = std::panic::catch_unwind(|| volt_extract::read(kind, &document));
+    let out = stdout().lock();
+    let sent = match text.unwrap_or(Ok(None)) {
+        Ok(text) => write_response(out, text.as_deref()),
+        Err(_) => write_no_ocr(out),
+    };
+    match sent {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::from(3),
     }

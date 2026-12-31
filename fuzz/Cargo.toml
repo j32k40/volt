@@ -52,3 +52,10 @@ bench = false
 
 # Espace de travail à part : rien d'ici n'entre dans le produit.
 [workspace]
+
+[[bin]]
+name = "bitmap"
+path = "fuzz_targets/bitmap.rs"
+test = false
+doc = false
+bench = false

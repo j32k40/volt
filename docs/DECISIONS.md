@@ -45,3 +45,6 @@ Choix réversibles, tranchés sans demander, avec leur raison.
 | 39 | Le texte d'une abréviation est saisi au clavier, sans passer par le presse-papiers. | Le presse-papiers de l'utilisateur reste intact. |
 | 40 | Un remplacement attend le relâchement de Maj, Ctrl et Alt, et réécrit ce qui a été tapé entre-temps. | Avec AltGr tenue, Retour arrière effacerait un mot entier. Relâcher ces touches à la place de l'utilisateur risquerait d'en laisser une bloquée. |
 | 41 | L'historique est écrit sur le fil de travail, à chaque copie. | Un autre fil pourrait perdre un « oublier » demandé juste avant la fermeture. On ne cherche pas dans Volt pendant qu'on copie. |
+| 42 | Texte des images lu par le moteur OCR de Windows (`Windows.Media.Ocr`). | Local, déjà installé, langues de l'utilisateur, rien à livrer. Un moteur embarqué ajouterait des dizaines de Mo de modèles. Contrepartie : une langue sans module OCR n'est pas lue. |
+| 43 | Images lues après tous les autres documents, par défaut dans les dossiers choisis. | Une image demande environ une seconde. Aucun dossier n'est choisi au départ, et un réglage suffit pour s'en passer. |
+| 44 | La commande « ocr » lit l'image copiée plutôt que de capturer l'écran elle-même. | Windows sait déjà capturer une zone (`Windows+Maj+S`) : Volt n'a pas à lire l'écran. |

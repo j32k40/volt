@@ -174,3 +174,18 @@ Un autre relecteur indépendant. V1 et V8 étaient incomplets, V4 avait un effet
 | W4 | basse | « oublier » demandé juste avant la fermeture peut être perdu | corrigé : la fermeture attend, 3 s au plus |
 | W5 | basse | réglages abîmés : l'enregistrement suivant efface l'historique | corrigé : l'historique existant reste activé |
 | W6 | basse | texte envoyé par un programme lu comme des chiffres | corrigé |
+
+# Relecture de la v1.3, avant tout essai sous Windows
+
+Le même relecteur que pour le contrôle de la v1.2. Aucun constat critique.
+
+| N° | Gravité | Constat | État |
+| --- | --- | --- | --- |
+| X1 | moyenne | des milliers d'images bloquent l'indexation des documents pendant des heures | corrigé : elles laissent passer un document modifié après 30 s ; essai ajouté |
+| X2 | moyenne | « ocr » peut remplacer une copie plus récente, et parle d'image sans texte quand le délai est dépassé | corrigé : rien n'est écrit si le presse-papiers a changé ; priorité normale, 20 s au plus |
+| X3 | basse | sans langue de reconnaissance, toutes les images sont relues à chaque mise à jour | corrigé : nouvel essai au plus une fois par heure |
+| X4 | basse | images désactivées : une image modifiée relance un parcours | corrigé |
+| X5 | basse | « texte » propose d'abord la commande OCR | corrigé |
+| X6 | basse | le texte d'une image marquée « ne pas retenir » pouvait entrer dans l'historique | corrigé : la marque est reportée |
+| X7 | basse | image trop grande annoncée comme absente | corrigé : message propre |
+| X8 | basse | en-tête d'image lu sans fuzzing | corrigé : cible `bitmap` |

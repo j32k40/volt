@@ -7,8 +7,10 @@ pour ouvrir des applis, trouver des fichiers et chercher sur le web.
 
 - **Applis** du menu Démarrer et du Store, même avec une faute de frappe.
 - **Fichiers** par leur nom, sur tous les disques locaux, à jour en temps réel.
-- **Contenu** des textes, du code, des PDF, docx, pptx et xlsx, dans les dossiers
+- **Contenu** des textes, du code, des PDF, docx, pptx et xlsx, et texte des images et captures d'écran, dans les dossiers
   que vous choisissez.
+- **Texte d'une capture** : `Windows+Maj+S`, puis `ocr` dans la barre copie le texte de
+  l'image. Tout se passe sur votre ordinateur.
 - **Web** : votre moteur, et des raccourcis comme `yt chat` pour YouTube.
 - **Presse-papiers** : ce que vous avez copié, chiffré, si vous activez l'historique.
 - **Raccourcis de texte** : `cdt` devient « Cordialement » dans toutes les applis.

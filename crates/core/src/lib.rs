@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod apps;
+pub mod bitmap;
 pub mod calc;
 pub mod commands;
 pub mod config;

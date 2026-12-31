@@ -1,6 +1,6 @@
 # Modèle de menace
 
-Version couverte : v1.2. À relire avant chaque version (voir ROADMAP.md).
+Version couverte : v1.3. À relire avant chaque version (voir ROADMAP.md).
 
 Les parades signalées ici sont essayées sous Windows à chaque CI, sauf mention
 contraire dans PROGRESS.md.
@@ -16,12 +16,12 @@ contraire dans PROGRESS.md.
 | Composant | Privilèges | Entrées non fiables |
 | --- | --- | --- |
 | `volt.exe` (interface, index) | utilisateur, jamais élevé | noms de fichiers, textes copiés, réponses du service et de l'extracteur, fichiers de réglages et d'index |
-| `volt-extract.exe` | AppContainer sans capacité, job limité | contenu des PDF et fichiers Office |
+| `volt-extract.exe` | AppContainer sans capacité, job limité | contenu des PDF, fichiers Office et images |
 | `volt-service.exe` (optionnel) | LocalSystem à privilèges réduits, jeton restreint en écriture | tout message reçu sur le canal nommé, structures NTFS |
 
 ## Menaces et parades
 
-### T1. Fichier piégé (PDF, docx, pptx, xlsx)
+### T1. Fichier piégé (PDF, docx, pptx, xlsx, image)
 
 Risque : exécution de code, blocage, épuisement mémoire, bombe de décompression.
 
@@ -36,7 +36,11 @@ Risque : exécution de code, blocage, épuisement mémoire, bombe de décompress
   l'est par la mémoire et le temps de calcul. Au-delà, le processus est tué. Un
   dépassement du seul délai réel peut venir d'une machine chargée : le document est
   alors réessayé, trois fois au plus.
-- Si l'AppContainer n'est pas disponible, aucun PDF ni fichier Office n'est lu.
+- Si l'AppContainer n'est pas disponible, aucun PDF, fichier Office ni image n'est lu.
+- Images : décodées et lues par les composants de Windows, dans ce même processus isolé.
+  Au-delà de 40 millions de pixels, elles sont réduites pendant le décodage. La
+  reconnaissance se fait sur l'ordinateur : l'AppContainer n'a pas accès au réseau.
+- L'image du presse-papiers n'est lue que sur demande, par la commande « ocr ».
 - Aucune entité XML externe ni DTD ; aucune macro n'est lue.
 
 ### T2. Nom de fichier hostile
@@ -138,12 +142,13 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 
 - Le contenu n'est indexé que dans les dossiers choisis par l'utilisateur.
 - Exclus par défaut : clés privées (PEM, SSH2, PuTTY, age, WireGuard), `.env`, coffres,
-  documents dont le nom annonce des mots de passe ou des codes de secours, `AppData` et profils de navigateur, fichiers système ou
-  cachés.
+  documents dont le nom annonce des mots de passe ou des codes de secours, `AppData` et
+  profils de navigateur, fichiers système ou cachés.
 - Le texte d'un document supprimé ou exclu est effacé des fichiers de l'index à la mise à
   jour suivante ; l'ancienne version d'un document modifié, au lancement suivant.
 - Ces règles reconnaissent des noms et des emplacements : un secret collé dans un
-  `.txt` ordinaire sera indexé. Cette limite est documentée pour l'utilisateur.
+  `.txt` ordinaire, ou visible sur une capture d'écran, sera indexé. L'utilisateur en est
+  prévenu dans les réglages.
 
 ### T8. Dépendances et chaîne de publication
 

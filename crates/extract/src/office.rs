@@ -62,7 +62,7 @@ fn is_text_part(kind: Kind, name: &str) -> bool {
         }
         Kind::Pptx => numbered("ppt/slides/slide") || numbered("ppt/notesSlides/notesSlide"),
         Kind::Xlsx => name == "xl/sharedStrings.xml" || numbered("xl/worksheets/sheet"),
-        Kind::Pdf => false,
+        Kind::Pdf | Kind::Image => false,
     }
 }
 

@@ -9,8 +9,8 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 | --- | --- |
 | [1.0.1](https://github.com/j32k40/volt/releases/tag/v1.0.1) | publiée le 31 décembre 2026 |
 | [1.1.0](https://github.com/j32k40/volt/releases/tag/v1.1.0) | publiée le 31 décembre 2026 |
-| [1.2.0](https://github.com/j32k40/volt/releases/tag/v1.2.0) | en cours de publication |
-| 1.3 | verte sous Windows, [demande de fusion 3](https://github.com/j32k40/volt/pull/3) |
+| [1.2.0](https://github.com/j32k40/volt/releases/tag/v1.2.0) | publiée le 31 décembre 2026 |
+| [1.3.0](https://github.com/j32k40/volt/releases/tag/v1.3.0) | en cours de publication |
 | 1.4 | codée, [demande de fusion 4](https://github.com/j32k40/volt/pull/4) |
 
 L'étiquette `v1.0.0` existe, sans fichiers (décision 26 dans [DECISIONS.md](DECISIONS.md)).
@@ -56,9 +56,17 @@ avec un avertissement sur chaque page.
 
 Outils de l'enquête : branche `essai/gel`.
 
+## Essai instable : copie dans le Bloc-notes
+
+Vu une fois sur dix-sept environ, pendant la publication de la 1.2.0 : dans l'essai des
+raccourcis de texte, `Ctrl+C` n'a rien copié en 0,3 s. Au même moment, le même code était vert
+sur `main`, et la relance du seul groupe en échec l'a été aussi. Cause inconnue : lenteur de la
+machine, ou presse-papiers tenu par une autre appli, peut-être Volt. L'essai de la v1.4 dira
+laquelle s'il échoue de nouveau.
+
 ## Où reprendre
 
-Publier la 1.2, puis la 1.3. Puis la 1.4 : modèle de menace, relecture indépendante,
+Publier la 1.3. Puis finir la 1.4 : modèle de menace, relecture indépendante,
 mesures.
 
 ## Mesures
@@ -80,6 +88,9 @@ Version optimisée, machines `windows-latest` de GitHub (4 cœurs, 16 Go).
 Version 1.1.0, EPYC 7763 : barre visible en 49,5 ms (p95) ; frappe sur 1 M de noms en 2,4 ms ;
 contenu en 0,8 ms ; 132,5 Mo de mémoire privée au repos avec 1,51 M de noms.
 Version 1.2.0, EPYC 9V74 : 49,2 ms ; 2,6 ms ; 0,9 ms ; 132,4 Mo.
+Version 1.3.0, EPYC 9V74 : 48,8 ms ; 2,7 ms ; 0,9 ms ; 132,0 Mo.
+Pendant l'indexation, la barre s'ouvre en 49 à 64 ms (p95) selon la machine : l'objectif de
+50 ms n'y est pas toujours tenu.
 
 L'index d'un million de noms occupe 72 Mo. Service NTFS : 1,41 M de noms listés en
 11 à 15 s (version de débogage).
@@ -114,3 +125,9 @@ Depuis la 1.2 :
   accents en deux touches (« ^ » puis « e ») ;
 - raccourcis de texte dans vos applis habituelles : navigateur, messagerie, Word ;
 - copie d'un mot de passe depuis votre gestionnaire : il ne doit pas apparaître avec `pp`.
+
+Depuis la 1.3 :
+
+- photo d'un document dans un dossier choisi, trouvée par son texte ;
+- `Windows+Maj+S`, puis `ocr` dans la barre, avec du texte dans votre langue ;
+- la même chose sans aucune langue de reconnaissance dans Windows : Volt doit le dire.
