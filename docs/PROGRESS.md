@@ -5,9 +5,13 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 
 ## État
 
-**v1.0.1** : première version à publier. L'étiquette `v1.0.0` existe, mais rien n'a été
-publié : un essai instable a bloqué la publication, et une seconde relecture a trouvé
-quatre défauts graves (F1 à F4 dans [REVIEW.md](REVIEW.md)), corrigés dans la 1.0.1.
+**v1.0.1 publiée le 31 décembre 2026** :
+[fichiers](https://github.com/j32k40/volt/releases/tag/v1.0.1), exécution 52899835283
+entièrement verte. Fichiers retéléchargés, empreintes SHA-256 vérifiées. L'étiquette
+`v1.0.0` existe, sans fichiers (décision 26 dans [DECISIONS.md](DECISIONS.md)).
+
+**v1.1** : code terminé, branche `v1.1`
+([demande de fusion 1](https://github.com/j32k40/volt/pull/1)). Pas encore validée.
 
 | Partie | Sous Windows (GitHub Actions) |
 | --- | --- |
@@ -23,15 +27,10 @@ quatre défauts graves (F1 à F4 dans [REVIEW.md](REVIEW.md)), corrigés dans la
 
 ## Où reprendre
 
-1. CI verte sur `main`, étiquette `v1.0.1`, puis contrôle des fichiers publiés et de
-   leurs empreintes.
-2. v1.1 : corriger les constats « à corriger » de [REVIEW.md](REVIEW.md), puis performances.
-   Points déjà connus :
-   - barre visible : p95 de 49 à 50 ms, juste sous l'objectif de 50 ms ;
-   - premier lancement sur un disque froid : montrer les noms déjà lus au lieu
-     d'attendre la fin ;
-   - une machine de la CI s'est figée pendant l'essai de l'installateur (exécution
-     52885241830), sans journal. Non reproduit depuis.
+1. v1.1 : CI verte sur la branche `v1.1`, relecture indépendante finale, mesures comparées
+   à celles de la 1.0.1, puis fusion, étiquette `v1.1.0` et contrôle des fichiers.
+2. v1.2, puis v1.3 : branches locales `v1.2` et `v1.3`, à ne pousser qu'une fois la version
+   précédente publiée. Rien de leur code n'a encore tourné sous Windows.
 
 ## Mesures
 
@@ -41,7 +40,9 @@ Version optimisée, machines `windows-latest` de GitHub (4 cœurs, 16 Go).
 | --- | --- | --- | --- | --- |
 | raccourci → barre visible, pendant l'indexation | EPYC 9V74 | 33,5 ms | 49,2 ms | < 50 ms |
 | idem | Xeon 8370C | 34,1 ms | 49,2 ms | < 50 ms |
+| idem, version publiée | EPYC 7763 | 33,2 ms | 49,8 ms (max 64,9) | < 50 ms |
 | raccourci → barre visible, au repos | EPYC 7763 | 33,3 ms | 49,3 ms (max 49,7) | < 50 ms |
+| idem, version publiée | EPYC 7763 | 33,0 ms | 48,2 ms (max 58,9) | < 50 ms |
 | frappe → résultats, 1 M de noms | EPYC 9V74 | 1,8 ms | 6,1 ms | < 10 ms |
 | idem | Xeon 8370C | 2,3 ms | 8,1 ms | < 10 ms |
 | recherche de contenu, 10 000 documents | EPYC 9V74 | 0,26 ms | 0,76 ms | < 100 ms |
