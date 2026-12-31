@@ -11,7 +11,7 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 | [1.1.0](https://github.com/j32k40/volt/releases/tag/v1.1.0) | publiée le 31 décembre 2026 |
 | [1.2.0](https://github.com/j32k40/volt/releases/tag/v1.2.0) | publiée le 31 décembre 2026 |
 | [1.3.0](https://github.com/j32k40/volt/releases/tag/v1.3.0) | publiée le 31 décembre 2026 |
-| [1.4.0](https://github.com/j32k40/volt/releases/tag/v1.4.0) | en cours de publication |
+| [1.4.0](https://github.com/j32k40/volt/releases/tag/v1.4.0) | publiée le 31 décembre 2026 |
 
 L'étiquette `v1.0.0` existe, sans fichiers (décision 26 dans [DECISIONS.md](DECISIONS.md)).
 
@@ -66,8 +66,12 @@ laquelle s'il échoue de nouveau.
 
 ## Où reprendre
 
-1. 1.4.0 : publier avec l'accord de l'utilisateur, puis contrôler les fichiers.
-2. Ensuite : aperçu des fichiers, puis essais manuels ci-dessous.
+Toutes les versions de [ROADMAP.md](ROADMAP.md) sont publiées. Restent :
+
+1. les essais manuels ci-dessous, sur un vrai PC ;
+2. le risque de gel, toujours inexpliqué ;
+3. l'essai instable du Bloc-notes, s'il se reproduit ;
+4. idées non décidées : aperçu des fichiers, thèmes.
 
 ## Mesures
 
@@ -89,6 +93,7 @@ Version 1.1.0, EPYC 7763 : barre visible en 49,5 ms (p95) ; frappe sur 1 M de no
 contenu en 0,8 ms ; 132,5 Mo de mémoire privée au repos avec 1,51 M de noms.
 Version 1.2.0, EPYC 9V74 : 49,2 ms ; 2,6 ms ; 0,9 ms ; 132,4 Mo.
 Version 1.3.0, EPYC 9V74 : 48,8 ms ; 2,7 ms ; 0,9 ms ; 132,0 Mo.
+Version 1.4.0, EPYC 9V74 : 49,2 ms ; 2,0 ms ; 0,7 ms ; 131,9 Mo.
 Pendant l'indexation, la barre s'ouvre en 49 à 64 ms (p95) selon la machine : l'objectif de
 50 ms n'y est pas toujours tenu.
 
