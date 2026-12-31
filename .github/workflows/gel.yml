@@ -21,12 +21,16 @@ jobs:
           tool: cargo-about
       - shell: pwsh
         run: packaging/build.ps1
-      - run: cargo test --release -p volt --locked --test e2e --no-run
       - shell: pwsh
         run: |
           New-Item essai -ItemType Directory | Out-Null
+          $lines = cargo test --release -p volt --locked --test e2e --no-run --message-format=json
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $exe = $lines | ForEach-Object { ($_ | ConvertFrom-Json) } | Where-Object { $_.target.name -eq 'e2e' -and $_.executable } | ForEach-Object executable
+          Write-Host "essai : $exe"
           Copy-Item target/release/*.exe essai
-          Copy-Item (Get-ChildItem target/release/deps/e2e-*.exe | Sort-Object LastWriteTime | Select-Object -Last 1) essai/e2e-essai.exe
+          Copy-Item $exe essai/e2e-essai.exe
+          Get-ChildItem essai
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: volt
