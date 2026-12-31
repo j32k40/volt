@@ -32,7 +32,8 @@ Risque : exécution de code, blocage, épuisement mémoire, bombe de décompress
 - Le parent ouvre le fichier et transmet son contenu : l'extracteur ne reçoit
   aucun chemin et n'a pas besoin d'accès au disque.
 - 20 secondes de calcul et 120 secondes de délai réel par fichier, 64 Mo en entrée,
-  256 Mo décompressés, 4 Mo de texte en sortie. Au-delà, le processus est tué. Un
+  4 Mo de texte en sortie. Un fichier Office est limité à 256 Mo décompressés ; un PDF
+  l'est par la mémoire et le temps de calcul. Au-delà, le processus est tué. Un
   dépassement du seul délai réel peut venir d'une machine chargée : le document est
   alors réessayé, trois fois au plus.
 - Si l'AppContainer n'est pas disponible, aucun PDF ni fichier Office n'est lu.
@@ -46,12 +47,16 @@ Risque : injection de commande, affichage trompeur, plantage.
   `ShellExecuteExW` avec le chemin seul, sans paramètre ; l'affichage dans
   l'Explorateur passe par `SHOpenFolderAndSelectItems`.
 - Caractères de contrôle et marques bidirectionnelles rendus visibles à l'écran,
-  pour qu'un `exe` ne puisse pas se faire passer pour un `txt`.
+  suites d'espaces réduites, noms longs coupés au milieu : l'extension reste visible.
+  Un fichier qui lance un programme porte l'étiquette « Programme ».
 - Noms UTF-16 invalides conservés sans perte pour l'ouverture, remplacés à
   l'affichage.
 - Afficher un résultat ne provoque aucun accès hors du disque local. Un raccourci
   (`.lnk`, `.url`) ou un dossier peut désigner son icône sur un serveur : Volt montre
-  l'icône générique du type. Seuls les programmes montrent la leur.
+  l'icône générique du type. Seuls les programmes montrent la leur, sauf s'ils sont « en
+  ligne seulement » : les lire les téléchargerait.
+- Exception : une appli du menu Démarrer montre l'icône choisie par son raccourci, comme
+  dans Windows. Si un administrateur l'a placée sur un serveur, Windows s'y connecte.
 - Ouvrir un exécutable trouvé par Volt suit les contrôles normaux de Windows
   (SmartScreen, UAC, marque de provenance), qui ne sont jamais contournés.
 
@@ -71,9 +76,11 @@ vrai fichier, qui n'est pas signé. Seule une signature de code réglerait ce po
 Volt réduit ce qui peut l'être sans signature :
 
 - Aucune DLL n'est cherchée à côté des programmes : la bibliothèque C est incluse, et
-  les autres DLL ne viennent que de `System32`.
-- Une fois l'accord donné, le programme élevé verrouille son propre fichier avant de le
-  copier dans `Program Files`.
+  les autres DLL ne viennent que de `System32`, même chargées en cours de route
+  (`SetDefaultDllDirectories`, sauf dans l'extracteur, qui est isolé).
+- Le programme élevé verrouille le fichier qu'il copie dans `Program Files`. Il le rouvre
+  par son chemin : un échange dans l'instant qui suit l'accord reste possible, comme
+  avant l'accord.
 
 ### T4. Autre utilisateur de la machine
 
@@ -82,6 +89,9 @@ Volt réduit ce qui peut l'être sans signature :
 - Sur un disque sans droits d'accès (clé USB en FAT ou exFAT), aucun index n'est écrit
   et le contenu n'est pas indexé. Réglages et statistiques d'usage, eux, le sont.
 - L'objet d'instance unique est propre à la session.
+- Un dossier que l'administrateur ferme à l'utilisateur disparaît des résultats à la
+  prochaine lecture : au changement suivant, ou une heure après le lancement au plus
+  tard avec le service. Sans lui, le disque est relu au lancement.
 
 ### T5. Service privilégié d'indexation NTFS (désactivé par défaut)
 
@@ -89,7 +99,8 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 
 - Le service ne sait que lire : MFT et journal USN. Aucune commande d'écriture ni
   d'exécution n'existe dans le protocole.
-- Canal nommé : clients distants refusés, première instance exigée, ACL limitée
+- Canal nommé : clients distants refusés, première instance exigée puis gardée ouverte
+  toute la vie du service, pour que son nom ne soit jamais libre, ACL limitée
   aux utilisateurs ouverts localement, sans droit de créer une instance. Demandes
   de 32 octets au plus, validées avant toute allocation. Un client muet est
   abandonné après 10 secondes, toute connexion après 5 minutes. Un seul volume est lu
@@ -111,6 +122,8 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
   n'est activé qu'une fois ces restrictions en place.
 - Refuser l'accord de Windows à la désinstallation l'interrompt : le service ne reste
   jamais seul sur la machine.
+- Volt prévient si le service installé n'est pas celui livré avec sa version : une
+  correction de sécurité ne reste pas ignorée.
 - Limites acceptées : quatre clients à la fois, donc un utilisateur peut empêcher
   les autres d'en profiter (Volt parcourt alors le disque).
 
@@ -118,14 +131,17 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 
 - Index versionné avec somme de contrôle, longueurs vérifiées avant allocation ;
   s'il est invalide, il est supprimé puis reconstruit.
-- Réglages invalides : valeurs par défaut, et l'ancien fichier est conservé.
+- Une valeur de réglage invalide reprend son défaut, sans toucher aux autres.
+  L'utilisateur est prévenu et l'ancien fichier est conservé.
 
 ### T7. Secrets dans l'index de contenu
 
 - Le contenu n'est indexé que dans les dossiers choisis par l'utilisateur.
-- Exclus par défaut : clés privées (PEM, SSH2, PuTTY, WireGuard), `.env`, coffres et
-  exports de mots de passe, `AppData` et profils de navigateur, fichiers système ou
+- Exclus par défaut : clés privées (PEM, SSH2, PuTTY, age, WireGuard), `.env`, coffres,
+  documents dont le nom annonce des mots de passe ou des codes de secours, `AppData` et profils de navigateur, fichiers système ou
   cachés.
+- Le texte d'un document supprimé ou exclu est effacé des fichiers de l'index à la mise à
+  jour suivante ; l'ancienne version d'un document modifié, au lancement suivant.
 - Ces règles reconnaissent des noms et des emplacements : un secret collé dans un
   `.txt` ordinaire sera indexé. Cette limite est documentée pour l'utilisateur.
 
