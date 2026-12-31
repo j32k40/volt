@@ -27,7 +27,7 @@ function Run([string] $file, [string[]] $arguments) {
 }
 function WaitUntil([string] $what, [scriptblock] $test) {
     Note "attente: $what"
-    $limit = (Get-Date).AddSeconds(120)
+    $limit = (Get-Date).AddSeconds(900)
     while (-not (& $test)) {
         if ((Get-Date) -gt $limit) { throw "ÉCHEC : délai dépassé, $what" }
         Start-Sleep -Milliseconds 200

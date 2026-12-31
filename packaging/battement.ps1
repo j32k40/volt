@@ -20,5 +20,5 @@ while ($true) {
         }
         if ($failed -eq 6) { Get-NetAdapter | Restart-NetAdapter -ErrorAction Ignore }
     }
-    Start-Sleep 15
+    Start-Sleep 30
 }
