@@ -20,6 +20,8 @@ export struct SettingsTexts {
     texts-help: string,
     clipboard: string,
     clipboard-help: string,
+    images: string,
+    images-help: string,
     folders: string,
     folders-help: string,
     add: string,
@@ -50,6 +52,7 @@ export component Settings inherits Window {
     in-out property <string> shortcuts <=> shortcuts-input.text;
     in-out property <string> texts <=> texts-input.text;
     in-out property <bool> clipboard <=> clipboard-input.checked;
+    in-out property <bool> images <=> images-input.checked;
     in property <[string]> folders;
 
     callback add-folder;
@@ -151,6 +154,10 @@ export component Settings inherits Window {
                         alignment: start;
                         Button { text: t.add; clicked => { root.add-folder(); } }
                     }
+                }
+                Field {
+                    help: t.images-help;
+                    images-input := CheckBox { text: t.images; }
                 }
             }
         }

@@ -508,6 +508,7 @@ impl State {
                 }
             }
             Reply::Failed(why) => self.notice(&format!("{} {why}", self.texts.get().failed)),
+            Reply::Told(what) => self.notice(what),
             Reply::Results { .. } | Reply::Icon(..) => {}
         }
     }

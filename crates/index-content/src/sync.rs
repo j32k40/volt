@@ -1,6 +1,6 @@
 //! Met l'index à jour par rapport au disque, fichier par fichier.
 
-use crate::index::{ContentIndex, Stamp};
+use crate::index::{ContentIndex, Stamp, Update};
 use crate::rules::{self, Source};
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
@@ -31,27 +31,36 @@ pub struct Report {
     pub removed: usize,
 }
 
-/// `skip` est le dossier de Volt : l'indexer changerait l'index, sans fin.
-/// `extract` lit un PDF ou un fichier Office, dans un processus isolé, et donne
+/// Ce que l'index doit contenir.
+#[derive(Clone, Copy, Debug)]
+pub struct Scope<'a> {
+    pub folders: &'a [PathBuf],
+    /// Dossier de Volt : l'indexer changerait l'index, sans fin.
+    pub skip: &'a Path,
+    pub images: bool,
+}
+
+/// `extract` lit un PDF, un fichier Office ou une image, dans un processus isolé, et donne
 /// `None` si le document est illisible. `go_on` est
 /// consulté avant chaque fichier : il peut attendre (batterie) ou arrêter.
 pub fn sync(
     index: &ContentIndex,
-    folders: &[PathBuf],
-    skip: &Path,
+    scope: Scope,
     extract: &dyn Fn(Kind, &[u8]) -> Extracted,
     go_on: &dyn Fn() -> bool,
 ) -> tantivy::Result<Report> {
     let mut known = index.known()?;
-    let mut update = index.update()?;
-    let mut report = Report {
-        outcome: Outcome::Complete,
-        indexed: 0,
-        removed: 0,
-    };
+    let Scope {
+        folders,
+        skip,
+        images,
+    } = scope;
+    let mut batches = Batches::new(index.update()?);
+    let mut removed = 0;
+    // Lire une image prend une seconde environ : tout le reste passe avant.
+    let mut last: Vec<(PathBuf, Stamp)> = Vec::new();
     let mut pending: Vec<PathBuf> = folders.to_vec();
     let mut visited = HashSet::new();
-    let (mut batch, mut pause, mut last_commit) = (0, FIRST_COMMIT, Instant::now());
     // Dossiers illisibles pour l'instant, comme ceux d'un disque débranché : leur contenu
     // déjà indexé est conservé. Celui d'un dossier devenu interdit est oublié.
     let mut unreadable: Vec<Vec<u8>> = Vec::new();
@@ -72,9 +81,7 @@ pub fn sync(
         };
         for entry in entries {
             if !go_on() {
-                update.commit()?;
-                report.outcome = Outcome::Interrupted;
-                return Ok(report);
+                return batches.interrupted(removed);
             }
             // Listage interrompu : ce qui n'a pas été vu n'est pas supprimé pour autant.
             let Ok(entry) = entry else {
@@ -102,25 +109,18 @@ pub fn sync(
             let Some(source) = rules::classify(&path.to_string_lossy(), meta.len()) else {
                 continue;
             };
-            let key = path_bytes(&path);
-            let stamp = stamp(&meta);
-            if known.remove(&key) == Some(stamp) {
+            let is_image = source == Source::Document(Kind::Image);
+            if is_image && !images {
                 continue;
             }
-            // Un document illisible est retenu avec un texte vide : il ne sera pas
-            // réessayé tant qu'il n'a pas changé.
-            let Ok(body) = read(&path, source, extract) else {
+            let stamp = stamp(&meta);
+            if known.remove(&path_bytes(&path)) == Some(stamp) {
                 continue;
-            };
-            let body = body.unwrap_or_default();
-            update.put(&key, stamp, &body)?;
-            report.indexed += 1;
-            batch += 1;
-            if batch >= MAX_BATCH || last_commit.elapsed() >= pause {
-                update.commit()?;
-                batch = 0;
-                pause = (pause * 2).min(MAX_COMMIT);
-                last_commit = Instant::now();
+            }
+            if is_image {
+                last.push((path, stamp));
+            } else {
+                batches.put(&path, stamp, read(&path, source, extract))?;
             }
         }
     }
@@ -132,19 +132,87 @@ pub fn sync(
     unreadable.extend(gone.map(|dir| path_bytes(dir)));
     for path in known.into_keys() {
         if !unreadable.iter().any(|dir| is_inside(&path, dir)) {
-            update.remove(&path);
-            report.removed += 1;
+            batches.update.remove(&path);
+            removed += 1;
         }
     }
     // Sans changement, ne rien écrire : cela réveillerait la surveillance du dossier
     // s'il contient aussi l'index.
-    if report.indexed + report.removed > 0 {
-        update.commit()?;
+    if batches.indexed + removed > 0 {
+        batches.commit()?;
     }
-    if report.removed > 0 {
-        update.erase_removed()?;
+    if removed > 0 {
+        batches.update.erase_removed()?;
     }
-    Ok(report)
+    for (path, stamp) in last {
+        if !go_on() {
+            return batches.interrupted(removed);
+        }
+        let text = read(&path, Source::Document(Kind::Image), extract);
+        batches.put(&path, stamp, text)?;
+    }
+    if batches.waiting > 0 {
+        batches.commit()?;
+    }
+    Ok(Report {
+        outcome: Outcome::Complete,
+        indexed: batches.indexed,
+        removed,
+    })
+}
+
+/// Textes ajoutés à l'index, enregistrés par lots.
+struct Batches<'a> {
+    update: Update<'a>,
+    indexed: usize,
+    waiting: usize,
+    pause: Duration,
+    last_commit: Instant,
+}
+
+impl<'a> Batches<'a> {
+    fn new(update: Update<'a>) -> Self {
+        Self {
+            update,
+            indexed: 0,
+            waiting: 0,
+            pause: FIRST_COMMIT,
+            last_commit: Instant::now(),
+        }
+    }
+
+    fn put(&mut self, path: &Path, stamp: Stamp, text: Extracted) -> tantivy::Result<()> {
+        // Un document illisible est retenu avec un texte vide : il ne sera pas
+        // réessayé tant qu'il n'a pas changé.
+        let Ok(text) = text else {
+            return Ok(());
+        };
+        self.update
+            .put(&path_bytes(path), stamp, &text.unwrap_or_default())?;
+        self.indexed += 1;
+        self.waiting += 1;
+        if self.waiting >= MAX_BATCH || self.last_commit.elapsed() >= self.pause {
+            self.commit()?;
+            self.pause = (self.pause * 2).min(MAX_COMMIT);
+        }
+        Ok(())
+    }
+
+    fn commit(&mut self) -> tantivy::Result<()> {
+        self.update.commit()?;
+        self.waiting = 0;
+        self.last_commit = Instant::now();
+        Ok(())
+    }
+
+    fn interrupted(mut self, removed: usize) -> tantivy::Result<Report> {
+        self.commit()?;
+        Ok(Report {
+            outcome: Outcome::Interrupted,
+            indexed: self.indexed,
+            removed,
+        })
+    }
 }
 
 /// Vrai si ce changement dans `folder`, l'un des dossiers choisis, peut modifier l'index :
@@ -159,8 +227,9 @@ pub fn concerns(index: &ContentIndex, folder: &Path, skip: &Path, change: &Chang
                 .take_while(|dir| dir.starts_with(folder))
                 .any(|dir| rules::skip_folder(&dir.to_string_lossy()))
     };
-    // La taille n'est pas connue ici : toute taille acceptée convient.
-    let readable = |path: &Path| rules::classify(&path.to_string_lossy(), 1).is_some();
+    // La taille n'est pas connue ici : celle-ci est acceptée pour tous les genres.
+    let readable =
+        |path: &Path| rules::classify(&path.to_string_lossy(), rules::MIN_IMAGE).is_some();
     let arrived = |path: &Path| {
         wanted(path) && (readable(path) || fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()))
     };
@@ -267,7 +336,22 @@ fn is_unwanted(meta: &Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+
+    fn sync(
+        index: &ContentIndex,
+        folders: &[PathBuf],
+        skip: &Path,
+        extract: &dyn Fn(Kind, &[u8]) -> Extracted,
+        go_on: &dyn Fn() -> bool,
+    ) -> tantivy::Result<Report> {
+        let scope = Scope {
+            folders,
+            skip,
+            images: true,
+        };
+        super::sync(index, scope, extract, go_on)
+    }
 
     fn all(index: &ContentIndex, dir: &Path) -> Report {
         sync(
@@ -387,6 +471,33 @@ mod tests {
         fs::write(docs[0].join("d.pdf"), "abime").unwrap();
         let unreadable = || sync(&index, &docs, Path::new(""), &|_, _| Ok(None), &|| true).unwrap();
         assert_eq!((unreadable().indexed, unreadable().indexed), (1, 0));
+    }
+
+    #[test]
+    fn images_are_read_last_and_forgotten_when_unwanted() {
+        let (tmp, index) = setup();
+        let docs = [tmp.path().join("docs")];
+        fs::write(docs[0].join("0.png"), [b'a'; 5_000]).unwrap();
+        fs::write(docs[0].join("icone.png"), b"petite").unwrap();
+        let order = RefCell::new(Vec::new());
+        let read = |images| {
+            let scope = Scope {
+                folders: &docs,
+                skip: Path::new(""),
+                images,
+            };
+            let extract = |kind, _: &[u8]| {
+                order.borrow_mut().push(kind);
+                Ok(Some("facture".into()))
+            };
+            super::sync(&index, scope, &extract, &|| true).unwrap()
+        };
+        assert_eq!((read(true).indexed, read(true).indexed), (7, 0));
+        assert_eq!(*order.borrow(), [Kind::Pdf, Kind::Image]);
+        assert_eq!(found(&index, "facture"), ["0.png", "c.pdf"]);
+        let off = read(false);
+        assert_eq!((off.indexed, off.removed), (0, 1));
+        assert_eq!(found(&index, "facture"), ["c.pdf"]);
     }
 
     #[test]

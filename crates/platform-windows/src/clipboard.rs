@@ -12,7 +12,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::System::Ole::{CF_DIB, CF_UNICODETEXT};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
@@ -65,15 +65,20 @@ impl Clipboard {
         }
     }
 
-    /// Contenu d'un format fait d'un bloc de mémoire, en unités de 16 bits. `None` s'il est
-    /// absent ou plus long que `max`.
     fn units(&self, format: u32, max: usize) -> Option<Vec<u16>> {
+        let bytes = self.bytes(format, 2 * max)?;
+        let pairs = bytes.as_chunks::<2>().0;
+        Some(pairs.iter().map(|p| u16::from_le_bytes(*p)).collect())
+    }
+
+    /// Contenu d'un format fait d'un bloc de mémoire. `None` s'il est absent ou plus long
+    /// que `max`.
+    fn bytes(&self, format: u32, max: usize) -> Option<Vec<u8>> {
         // SAFETY: le presse-papiers est ouvert, donc le bloc reste valide jusqu'à la fin de
-        // cette fonction. Seuls les octets que Windows dit alloués sont lus, et le bloc est
-        // aligné comme toute allocation globale.
+        // cette fonction. Seuls les octets que Windows dit alloués sont lus.
         unsafe {
             let block = HGLOBAL(GetClipboardData(format).ok()?.0);
-            let len = GlobalSize(block) / 2;
+            let len = GlobalSize(block);
             if len > max {
                 return None;
             }
@@ -81,9 +86,9 @@ impl Clipboard {
             if start.is_null() {
                 return None;
             }
-            let units = std::slice::from_raw_parts(start.cast::<u16>(), len).to_vec();
+            let bytes = std::slice::from_raw_parts(start.cast::<u8>(), len).to_vec();
             let _ = GlobalUnlock(block);
-            Some(units)
+            Some(bytes)
         }
     }
 }
@@ -137,6 +142,13 @@ pub fn copy_marked(text: &str, mark: &str) -> Result<()> {
         (u32::from(CF_UNICODETEXT.0), &text),
         (format(mark)?, &[0, 0]),
     ])
+}
+
+/// Image du presse-papiers, en fichier BMP d'au plus `max` octets environ.
+pub fn image(max: usize) -> Result<Option<Vec<u8>>> {
+    let open = Clipboard::open(None)?;
+    let dib = open.bytes(u32::from(CF_DIB.0), max);
+    Ok(dib.and_then(|dib| volt_core::bitmap::to_bmp(&dib)))
 }
 
 /// Suit le presse-papiers jusqu'à la destruction de cette valeur.

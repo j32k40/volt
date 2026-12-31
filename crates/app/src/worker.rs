@@ -1,11 +1,10 @@
 //! Fils de travail. Celui de la recherche ne fait rien qui puisse le bloquer : les
 //! icônes, la liste des applis, les lancements et le contenu ont chacun le leur.
 
-use crate::content::Content;
+use crate::content::{Content, Wanted};
 use crate::names::Names;
 use crate::storage::Storage;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -13,9 +12,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use volt::engine::{Action, FILE_CANDIDATES, FileHit, IconKey, Item, Passage, Sources};
 use volt_core::apps::App;
 use volt_core::config::Config;
+use volt_core::extraction::{Kind, MAX_DOCUMENT};
 use volt_core::history::{History, MAX_TEXT};
 use volt_core::lang::Texts;
 use volt_core::usage::Usage;
+use volt_platform_windows::sandbox::{Extractor, Failure, Limits};
 use volt_platform_windows::{
     Result, apps, clipboard, com::Com, icon, icon::Icon, input, shell, system, typing,
 };
@@ -69,6 +70,8 @@ pub enum Reply {
     /// Icône manquante d'un ou plusieurs résultats de la recherche indiquée.
     Icon(u64, IconKey, Arc<Icon>),
     Failed(String),
+    /// Message à montrer, sans erreur.
+    Told(&'static str),
 }
 
 /// Numéro de la dernière frappe : tout travail plus ancien est abandonné.
@@ -105,10 +108,6 @@ enum Errand {
     Icons(u64, Vec<IconKey>),
 }
 
-pub fn folders(config: &Config) -> Vec<PathBuf> {
-    config.content_folders.iter().map(PathBuf::from).collect()
-}
-
 pub fn start(
     storage: Storage,
     config: Config,
@@ -122,7 +121,7 @@ pub fn start(
         .content_index()
         .map(|index| {
             let data = storage.data().to_owned();
-            Content::start(data, index, storage.extractor(), folders(&config))
+            Content::start(data, index, storage.extractor(), (&config).into())
         })
         .transpose()?;
     let (tx, rx) = channel();
@@ -265,6 +264,7 @@ impl Worker {
                     self.report(self.storage.delete_history());
                 }
             }
+            Request::Run(Action::ReadImage) => self.read_image(),
             Request::Run(action) => self.run(action),
             Request::Configure(config, texts) => self.configure(*config, texts),
             Request::Reread => self.names.reread(),
@@ -314,8 +314,8 @@ impl Worker {
 
     fn configure(&mut self, config: Config, texts: &'static Texts) {
         match &self.content {
-            Some(content) if config.content_folders != self.config.content_folders => {
-                content.set_folders(folders(&config));
+            Some(content) if Wanted::from(&config) != Wanted::from(&self.config) => {
+                content.set((&config).into());
             }
             None if !config.content_folders.is_empty() => {
                 (self.reply)(Reply::Failed(texts.unprotected.into()));
@@ -469,6 +469,38 @@ impl Worker {
 
     /// Exécute l'action sur son propre fil : une appli lente à démarrer ne retarde
     /// pas la recherche suivante.
+    /// Lit l'image du presse-papiers dans le bac à sable, puis la remplace par son texte.
+    fn read_image(&self) {
+        let (exe, texts, reply) = (self.storage.extractor(), self.texts, self.reply.clone());
+        let work = move || {
+            let read = || -> std::result::Result<&'static str, Failure> {
+                let Some(image) = clipboard::image(MAX_DOCUMENT)? else {
+                    return Ok(texts.image_missing);
+                };
+                let extractor = Extractor::new(&exe, Limits::default())?;
+                match extractor.extract(Kind::Image, &image)? {
+                    Some(text) if !text.trim().is_empty() => {
+                        clipboard::copy(text.trim_end().replace('\n', "\r\n").as_bytes())?;
+                        Ok(texts.image_read)
+                    }
+                    _ => Ok(texts.image_empty),
+                }
+            };
+            reply(match read() {
+                Ok(told) => Reply::Told(told),
+                Err(Failure::NoOcr) => Reply::Told(texts.image_no_ocr),
+                Err(Failure::TimedOut) => Reply::Told(texts.image_empty),
+                Err(Failure::Sandbox(e)) => Reply::Failed(e.message()),
+            });
+        };
+        if let Err(e) = std::thread::Builder::new()
+            .name("volt-ocr".into())
+            .spawn(work)
+        {
+            (self.reply)(Reply::Failed(e.to_string()));
+        }
+    }
+
     fn run(&self, action: Action) {
         let (reply, requests) = (self.reply.clone(), self.requests.clone());
         let work = move || match Com::init().and_then(|_com| execute(&action)) {
@@ -536,7 +568,11 @@ fn execute(action: &Action) -> Result<()> {
         }
         Action::System(command) => system::run(*command),
         // Traitées par la barre ou par le fil de travail.
-        Action::Browse | Action::ClearHistory | Action::Settings | Action::Nothing => Ok(()),
+        Action::ReadImage
+        | Action::Browse
+        | Action::ClearHistory
+        | Action::Settings
+        | Action::Nothing => Ok(()),
     }
 }
 

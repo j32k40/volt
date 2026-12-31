@@ -8,6 +8,7 @@
 use crate::handle::Handle;
 use crate::{Error, Result, acl, wide};
 use std::fs::File;
+use std::io::ErrorKind;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
@@ -59,6 +60,8 @@ pub enum Failure {
     Sandbox(Error),
     /// Délai réel dépassé.
     TimedOut,
+    /// Windows n'a aucune langue de reconnaissance : aucune image ne peut être lue.
+    NoOcr,
 }
 
 impl From<Error> for Failure {
@@ -169,6 +172,7 @@ impl Extractor {
                 (Some(e), _) => Err(e.into()),
                 (None, Err(_)) => Err(Failure::TimedOut),
                 (None, Ok(Ok(text))) => Ok(text),
+                (None, Ok(Err(e))) if e.kind() == ErrorKind::Unsupported => Err(Failure::NoOcr),
                 (None, _) => Ok(None),
             }
         })

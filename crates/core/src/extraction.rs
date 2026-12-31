@@ -1,7 +1,7 @@
 //! Protocole entre Volt et `volt-extract`, sur les flux standard.
 //!
-//! Demande : type (1 octet), longueur (u32), document. Réponse : état (1 octet),
-//! longueur (u32), texte UTF-8. Chaque longueur est vérifiée avant allocation.
+//! Demande : type (1 octet), longueur (u32), document. Réponse : état (1 octet ; 0 :
+//! illisible, 1 : lu, 2 : Windows ne sait lire aucune image), longueur (u32), texte UTF-8. Chaque longueur est vérifiée avant allocation.
 
 use std::io::{self, Read, Write};
 
@@ -15,6 +15,7 @@ pub enum Kind {
     Docx = 2,
     Pptx = 3,
     Xlsx = 4,
+    Image = 5,
 }
 
 impl Kind {
@@ -24,6 +25,14 @@ impl Kind {
             ("docx", Self::Docx),
             ("pptx", Self::Pptx),
             ("xlsx", Self::Xlsx),
+            ("png", Self::Image),
+            ("jpg", Self::Image),
+            ("jpeg", Self::Image),
+            ("bmp", Self::Image),
+            ("gif", Self::Image),
+            ("tif", Self::Image),
+            ("tiff", Self::Image),
+            ("webp", Self::Image),
         ]
         .into_iter()
         .find(|(e, _)| ext.eq_ignore_ascii_case(e))
@@ -31,7 +40,7 @@ impl Kind {
     }
 
     fn from_byte(b: u8) -> Option<Self> {
-        [Self::Pdf, Self::Docx, Self::Pptx, Self::Xlsx]
+        [Self::Pdf, Self::Docx, Self::Pptx, Self::Xlsx, Self::Image]
             .into_iter()
             .find(|k| *k as u8 == b)
     }
@@ -97,12 +106,19 @@ pub fn write_response(out: impl Write, text: Option<&str>) -> io::Result<()> {
     )
 }
 
+/// Aucune langue de reconnaissance n'est installée : aucune image ne peut être lue.
+pub fn write_no_ocr(out: impl Write) -> io::Result<()> {
+    write_frame(out, 2, &[], 0)
+}
+
+/// `Unsupported` si aucune image ne peut être lue sur cet ordinateur.
 pub fn read_response(input: impl Read) -> io::Result<Option<String>> {
     match read_frame(input, MAX_TEXT)? {
         (0, _) => Ok(None),
         (1, body) => String::from_utf8(body)
             .map(Some)
             .map_err(|_| refuse("texte invalide")),
+        (2, _) => Err(io::ErrorKind::Unsupported.into()),
         _ => Err(refuse("état inconnu")),
     }
 }
@@ -124,6 +140,14 @@ mod tests {
             write_response(&mut buf, text).unwrap();
             assert_eq!(read_response(&buf[..]).unwrap().as_deref(), text);
         }
+    }
+
+    #[test]
+    fn missing_ocr_is_not_an_unreadable_image() {
+        let mut buf = Vec::new();
+        write_no_ocr(&mut buf).unwrap();
+        let answer = read_response(&buf[..]).unwrap_err();
+        assert_eq!(answer.kind(), io::ErrorKind::Unsupported);
     }
 
     #[test]
