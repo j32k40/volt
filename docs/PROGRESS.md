@@ -10,8 +10,8 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 | [1.0.1](https://github.com/j32k40/volt/releases/tag/v1.0.1) | publiée le 31 décembre 2026 |
 | [1.1.0](https://github.com/j32k40/volt/releases/tag/v1.1.0) | publiée le 31 décembre 2026 |
 | [1.2.0](https://github.com/j32k40/volt/releases/tag/v1.2.0) | publiée le 31 décembre 2026 |
-| [1.3.0](https://github.com/j32k40/volt/releases/tag/v1.3.0) | en cours de publication |
-| 1.4 | codée, [demande de fusion 4](https://github.com/j32k40/volt/pull/4) |
+| [1.3.0](https://github.com/j32k40/volt/releases/tag/v1.3.0) | publiée le 31 décembre 2026 |
+| 1.4 | verte sous Windows et relue, [demande de fusion 4](https://github.com/j32k40/volt/pull/4) |
 
 L'étiquette `v1.0.0` existe, sans fichiers (décision 26 dans [DECISIONS.md](DECISIONS.md)).
 
@@ -66,8 +66,8 @@ laquelle s'il échoue de nouveau.
 
 ## Où reprendre
 
-Publier la 1.3. Puis finir la 1.4 : modèle de menace, relecture indépendante,
-mesures.
+1. 1.4.0 : publier avec l'accord de l'utilisateur, puis contrôler les fichiers.
+2. Ensuite : aperçu des fichiers, puis essais manuels ci-dessous.
 
 ## Mesures
 
@@ -131,3 +131,12 @@ Depuis la 1.3 :
 - photo d'un document dans un dossier choisi, trouvée par son texte ;
 - `Windows+Maj+S`, puis `ocr` dans la barre, avec du texte dans votre langue ;
 - la même chose sans aucune langue de reconnaissance dans Windows : Volt doit le dire.
+
+Depuis la 1.4 :
+
+- recherche par le sens sur vos dossiers : durée de préparation, qualité, pause sur batterie ;
+- `fav`, `jeu`, `ssh`, `fen` et `tuer` avec vos propres navigateurs, jeux et programmes ;
+- volume, touches de musique, veille prolongée, écran coupé, mode sombre ;
+- minuteur pendant que vous tapez dans une autre appli : votre texte ne doit pas arriver dans
+  Volt ;
+- minuteur après une mise en veille.
