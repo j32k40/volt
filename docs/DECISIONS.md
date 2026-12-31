@@ -29,3 +29,6 @@ Choix réversibles, tranchés sans demander, avec leur raison.
 | 23 | Pas de contenu indexé sur un disque sans droits d'accès. | SPEC.md exige un index lisible par l'utilisateur seul. |
 | 24 | Huit lectures de dossiers à la fois, en priorité processeur réduite. | Mesuré sur quatre machines Windows au disque froid, 1,49 M de noms : 407 s avec 2 fils, 405 s avec 8, 471 s avec 16, 317 s avec 32. Le disque limite, pas Volt. Le profil, lu en premier, passe de 15,7 s à 4,8 s avec 8. |
 | 25 | Une réponse complétée moins de 150 ms après son affichage garde la première ligne choisie. | Sinon, Entrée ouvrirait la recherche web alors qu'un document vient de s'afficher au-dessus. |
+| 26 | Première version publiée : 1.0.1. L'étiquette `v1.0.0` reste en place, sans fichiers. | Des défauts graves ont été trouvés avant la mise en ligne. Une étiquette déjà poussée ne se déplace pas. |
+| 27 | L'essai du débordement retient le lecteur jusqu'à la fin des écritures. | Il comptait sur une machine rapide : à 2 000 fichiers par seconde, rien ne débordait et il échouait sans défaut dans Volt. La vérification est la même. |
+| 28 | La confirmation d'un arrêt ne compte qu'après 600 ms, et jamais sur une touche maintenue. | Un double-clic ou une répétition du clavier ne sont pas une réponse. |

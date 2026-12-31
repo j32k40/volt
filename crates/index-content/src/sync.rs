@@ -4,7 +4,7 @@ use crate::index::{ContentIndex, Stamp};
 use crate::rules::{self, Source};
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use volt_core::extraction::{Extracted, Kind, Unavailable};
@@ -60,16 +60,27 @@ pub fn sync(
             unreadable.push(path_bytes(&dir));
             continue;
         };
-        for entry in entries.flatten() {
+        for entry in entries {
             if !go_on() {
                 update.commit()?;
                 report.outcome = Outcome::Interrupted;
                 return Ok(report);
             }
+            // Listage interrompu : ce qui n'a pas été vu n'est pas supprimé pour autant.
+            let Ok(entry) = entry else {
+                unreadable.push(path_bytes(&dir));
+                break;
+            };
             let path = entry.path();
             // Ne suit pas les liens : ni boucle, ni sortie du dossier choisi.
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(e) => {
+                    if e.kind() != ErrorKind::NotFound {
+                        unreadable.push(path_bytes(&path));
+                    }
+                    continue;
+                }
             };
             if is_unwanted(&meta) {
                 continue;
@@ -99,8 +110,12 @@ pub fn sync(
             }
         }
     }
+    // Un disque retiré en cours de route donne les mêmes erreurs que des fichiers
+    // supprimés : seul un dossier choisi encore lisible permet de conclure.
+    let gone = folders.iter().filter(|dir| fs::read_dir(dir).is_err());
+    unreadable.extend(gone.map(|dir| path_bytes(dir)));
     for path in known.into_keys() {
-        if !unreadable.iter().any(|dir| path.starts_with(dir)) {
+        if !unreadable.iter().any(|dir| is_inside(&path, dir)) {
             update.remove(&path);
             report.removed += 1;
         }
@@ -181,6 +196,17 @@ fn decode(bytes: &[u8]) -> Option<String> {
         Ok(text) => text.to_owned(),
         Err(_) => encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(),
     })
+}
+
+/// Vrai si `path` est `dir` ou se trouve dedans. « D:\\Notes » ne couvre pas « D:\\Notes2 ».
+pub fn is_inside(path: &[u8], dir: &[u8]) -> bool {
+    path.strip_prefix(dir).is_some_and(|rest| {
+        rest.is_empty() || is_separator(rest[0]) || dir.last().is_some_and(|b| is_separator(*b))
+    })
+}
+
+fn is_separator(byte: u8) -> bool {
+    matches!(byte, b'\\' | b'/')
 }
 
 #[cfg(windows)]
@@ -350,6 +376,37 @@ mod tests {
         // Un dossier retiré des réglages, lui, est oublié.
         let r = sync(&index, &[], Path::new(""), &|_, _| Ok(None), &|| true).unwrap();
         assert_eq!((r.removed, index.len()), (6, 0));
+    }
+
+    #[test]
+    fn a_disk_removed_while_reading_does_not_erase_its_documents() {
+        let (tmp, index) = setup();
+        all(&index, tmp.path());
+        let (docs, away) = (tmp.path().join("docs"), tmp.path().join("debranche"));
+        // Le disque disparaît juste après le début du listage.
+        let first = Cell::new(true);
+        let r = sync(
+            &index,
+            std::slice::from_ref(&docs),
+            Path::new(""),
+            &|_, _| Ok(None),
+            &|| {
+                if first.take() {
+                    fs::rename(&docs, &away).unwrap();
+                }
+                true
+            },
+        );
+        assert_eq!(r.unwrap().removed, 0);
+        assert_eq!(index.len(), 6);
+    }
+
+    #[test]
+    fn a_folder_does_not_cover_its_namesakes() {
+        assert!(is_inside(br"D:\Notes", br"D:\Notes"));
+        assert!(is_inside(br"D:\Notes\a.txt", br"D:\Notes"));
+        assert!(is_inside(br"D:\Notes\a.txt", br"D:\"));
+        assert!(!is_inside(br"D:\Notes2\a.txt", br"D:\Notes"));
     }
 
     #[test]

@@ -5,8 +5,9 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 
 ## État
 
-**v1.0.0** : code relu, CI Windows entièrement verte (exécution 52892314817). Publiée par
-l'étiquette `v1.0.0`. Prochaine version : v1.1.
+**v1.0.1** : première version à publier. L'étiquette `v1.0.0` existe, mais rien n'a été
+publié : un essai instable a bloqué la publication, et une seconde relecture a trouvé
+quatre défauts graves (F1 à F4 dans [REVIEW.md](REVIEW.md)), corrigés dans la 1.0.1.
 
 | Partie | Sous Windows (GitHub Actions) |
 | --- | --- |
@@ -22,8 +23,9 @@ l'étiquette `v1.0.0`. Prochaine version : v1.1.
 
 ## Où reprendre
 
-1. Contrôler la publication `v1.0.0` : fichiers présents et empreintes justes.
-2. Commencer la v1.1 : nouvelle relecture complète, puis corrections et performances.
+1. CI verte sur `main`, étiquette `v1.0.1`, puis contrôle des fichiers publiés et de
+   leurs empreintes.
+2. v1.1 : corriger les constats « à corriger » de [REVIEW.md](REVIEW.md), puis performances.
    Points déjà connus :
    - barre visible : p95 de 49 à 50 ms, juste sous l'objectif de 50 ms ;
    - premier lancement sur un disque froid : montrer les noms déjà lus au lieu

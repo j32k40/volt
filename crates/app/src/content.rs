@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use volt::engine::Passage;
 use volt_core::extraction::{Extracted, Kind, Unavailable};
-use volt_index_content::{ContentIndex, concerns, sync};
+use volt_index_content::{ContentIndex, concerns, is_inside, sync};
 use volt_platform_windows::drives::{self, Event, Watch, Watcher};
 use volt_platform_windows::sandbox::{Extractor, Failure, Limits};
 use volt_platform_windows::{system, volumes};
@@ -100,7 +100,7 @@ impl Content {
             .search(query, MAX_PASSAGES)
             .unwrap_or_default()
             .into_iter()
-            .filter(|h| roots.iter().any(|r| h.path.starts_with(r)))
+            .filter(|h| roots.iter().any(|r| is_inside(&h.path, r)))
             .map(|h| Passage {
                 path: h.path,
                 excerpt: h.excerpt,

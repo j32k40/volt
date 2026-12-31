@@ -120,13 +120,19 @@ export component Bar inherits Window {
     function move(delta: int) {
         if (rows.length > 0) {
             current = Math.mod(current + delta + rows.length, rows.length);
-            // Garde la ligne choisie à l'écran.
-            if (current * row-height < -list.content-y) {
-                list.content-y = -current * row-height;
-            } else if ((current + 1) * row-height > list.height - list.content-y) {
-                list.content-y = list.height - (current + 1) * row-height;
-            }
+            show-current();
         }
+    }
+
+    // Garde la ligne choisie à l'écran, sans laisser de vide sous une liste raccourcie.
+    public function show-current() {
+        if ((current + 1) * row-height > list.height - list.content-y) {
+            list.content-y = list.height - (current + 1) * row-height;
+        }
+        if (current * row-height < -list.content-y) {
+            list.content-y = -current * row-height;
+        }
+        list.content-y = min(0px, max(list.content-y, list.height - rows.length * row-height));
     }
 
     VerticalLayout {
@@ -137,6 +143,8 @@ export component Bar inherits Window {
             capture-key-pressed(event) => {
                 if (event.text == Key.UpArrow) { root.move(-1); return accept; }
                 if (event.text == Key.DownArrow || event.text == Key.Tab) { root.move(1); return accept; }
+                // Une touche maintenue ne valide qu'une fois : sinon elle confirmerait l'arrêt.
+                if (event.text == Key.Return && event.repeat) { return accept; }
                 if (event.text == Key.Return && event.modifiers.control) { root.revealed(root.current); return accept; }
                 if (event.text == Key.Return) { root.activated(root.current); return accept; }
                 if ((event.text == "c" || event.text == "C") && event.modifiers.control && event.modifiers.shift) {

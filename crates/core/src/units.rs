@@ -213,8 +213,6 @@ static UNITS: &[Unit] = &[
         604_800.0,
     ),
     u(&["bit", "bits"], Dim::Data, 0.125),
-    u(&["Mb", "Mbit", "megabit", "megabits"], Dim::Data, 125e3),
-    u(&["Gb", "Gbit", "gigabit", "gigabits"], Dim::Data, 125e6),
     u(
         &["o", "B", "octet", "octets", "byte", "bytes"],
         Dim::Data,
@@ -228,6 +226,9 @@ static UNITS: &[Unit] = &[
     u(&["Mio", "MiB"], Dim::Data, 1_048_576.0),
     u(&["Gio", "GiB"], Dim::Data, 1_073_741_824.0),
     u(&["Tio", "TiB"], Dim::Data, 1_099_511_627_776.0),
+    // Après les octets, qui l'emportent ainsi quand la casse est approximative.
+    u(&["Mb", "Mbit", "megabit", "megabits"], Dim::Data, 125e3),
+    u(&["Gb", "Gbit", "gigabit", "gigabits"], Dim::Data, 125e6),
     u(&["J", "joule", "joules"], Dim::Energy, 1.0),
     u(&["kJ", "kilojoule", "kilojoules"], Dim::Energy, 1e3),
     u(&["cal", "calorie", "calories"], Dim::Energy, 4.184),
@@ -312,6 +313,12 @@ mod tests {
             ("1,5 kg en g", "1500 g"),
             ("1Go en Mo", "1000 Mo"),
             ("100 Mb en MB", "12.5 Mo"),
+            // Sans la casse exacte, ce sont des octets : personne ne tape « gb » pour des bits.
+            ("500 gb en to", "0.5 To"),
+            ("1 tb to gb", "1000 Go"),
+            ("100 mb en mo", "100 Mo"),
+            ("10 kb in mb", "0.01 Mo"),
+            ("8 mbit en mo", "1 Mo"),
             ("1 GiB to MiB", "1024 Mio"),
             ("90 km/h en m/s", "25 m/s"),
             ("2 mètres en pieds", "6.56167979003 ft"),

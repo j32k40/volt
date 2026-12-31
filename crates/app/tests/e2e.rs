@@ -6,12 +6,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use volt_core::hotkey::Hotkey;
-use volt_platform_windows::testing::{self, VK_ESCAPE, VK_RETURN};
+use volt_platform_windows::testing::{self, VK_DOWN, VK_ESCAPE, VK_RETURN};
 use volt_platform_windows::window::Window;
 
 const HOTKEY: &str = "Ctrl+Alt+Shift+F22";
 /// Fond sombre de la barre (#17191e), au format 0xBBGGRR.
 const SURFACE: u32 = 0x1E_19_17;
+/// Marque ambre de la ligne choisie (#f2b632).
+const ACCENT: u32 = 0x32_B6_F2;
 
 struct Volt {
     child: Child,
@@ -266,6 +268,27 @@ fn the_real_app_from_end_to_end() {
             .then_some(())
     });
     close_notepad();
+
+    // Après un défilement, une nouvelle recherche montre de nouveau sa première ligne.
+    for n in 10..22 {
+        std::fs::write(volt.dir.join(format!("diplodocus-{n}.txt")), "").unwrap();
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    let first_row_is_chosen = || bar.pixel_on_screen(1, 80).unwrap() == ACCENT;
+    ask(bar, hotkey, "diplodocu");
+    assert!(first_row_is_chosen());
+    for _ in 0..9 {
+        testing::press(VK_DOWN).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!first_row_is_chosen(), "la liste doit défiler");
+    ask(bar, hotkey, "s");
+    save(bar, "8-defilement");
+    assert!(
+        first_row_is_chosen(),
+        "la ligne choisie est hors de l'écran"
+    );
+    close(bar);
 
     // Au repos, une fois tous les disques lus. Mesure sans intérêt en débogage. Le délai
     // est celui de `measure.ps1` : il dépend du disque de la machine, pas de Volt.

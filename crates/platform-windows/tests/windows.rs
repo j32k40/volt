@@ -121,18 +121,21 @@ fn too_many_changes_are_reported_as_overflow() {
 
     let tmp = tempfile::tempdir().unwrap();
     let (tx, rx) = mpsc::channel();
+    let (written, all_written) = mpsc::channel::<()>();
     let _watcher = drives::watch(tmp.path(), Watch::Names, move |e| {
         if matches!(e, Event::Overflow) {
             let _ = tx.send(());
         }
-        // Un lecteur lent, pour que le tampon du noyau déborde.
-        std::thread::sleep(Duration::from_millis(300));
+        // Ne lit plus rien avant la fin des écritures : le tampon du noyau, quatre fois
+        // trop petit, déborde alors quelle que soit la vitesse de la machine.
+        let _ = all_written.recv();
     })
     .unwrap();
     let long = "x".repeat(120);
     for i in 0..4_000 {
         std::fs::write(tmp.path().join(format!("{long}{i}")), "").unwrap();
     }
+    drop(written);
     rx.recv_timeout(Duration::from_secs(20)).unwrap();
 }
 

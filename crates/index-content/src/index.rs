@@ -182,12 +182,9 @@ impl ContentIndex {
             };
             let from = Term::from_field_bytes(self.fields.path, path);
             let range = index.terms().range().ge(from.serialized_value_bytes());
-            range.into_stream().is_ok_and(|mut terms| {
-                terms.advance()
-                    && terms.key().strip_prefix(path).is_some_and(|rest| {
-                        rest.is_empty() || matches!(rest[0], b'\\' | b'/') || path.ends_with(b"\\")
-                    })
-            })
+            range
+                .into_stream()
+                .is_ok_and(|mut terms| terms.advance() && crate::sync::is_inside(terms.key(), path))
         })
     }
 

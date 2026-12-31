@@ -65,3 +65,37 @@ corrigé qu'après vérification dans le code. États : à vérifier, corrigé, 
 | Un document trouvé juste après la première réponse laissait la recherche web choisie | corrigé |
 | Un disque retiré sans éjection laissait sa surveillance bloquée | corrigé |
 | Un dossier choisi sous `AppData` n'était pas suivi en direct | corrigé |
+
+# Seconde relecture, sur la v1.0.0
+
+Trois relecteurs indépendants, qui n'ont pas écrit le code. Aucune élévation de
+privilèges, évasion du bac à sable ni interblocage trouvés.
+
+| N° | Gravité | Constat | État |
+| --- | --- | --- | --- |
+| F1 | haute | touche Entrée maintenue ou double-clic : l'arrêt est confirmé sans réponse | corrigé (1.0.1) |
+| F2 | haute | après un défilement, la première ligne est choisie mais hors de l'écran | corrigé (1.0.1) |
+| F3 | haute | disque retiré pendant l'indexation : ses documents sont effacés de l'index | corrigé (1.0.1) |
+| F4 | haute | « gb », « mb » lus comme des bits | corrigé (1.0.1) |
+| F5 | moyenne | relectures complètes en boucle si une perte survient pendant une relecture | à corriger |
+| F6 | moyenne | l'arrivée de la liste d'applis efface les passages affichés | à corriger |
+| F7 | moyenne | un clic dans la marge de la barre rend le clavier muet ; Maj+Tab descend | à corriger |
+| F8 | moyenne | `D:\Notes` couvre `D:\Notes2` | corrigé (1.0.1) |
+| F9 | moyenne | `volumes.rs` : numéro Windows réutilisé, éjection de nouveau refusée | à corriger |
+| F10 | moyenne | Volt figé pendant le choix d'un dossier | à corriger |
+| F11 | moyenne | disque plein : la barre revient devant l'appli lancée | à corriger |
+| F12 | basse | calculatrice : `1,000`, `1 000`, dates, restes infimes | à corriger |
+| F13 | basse | à forte échelle, le bas de la barre sort de l'écran | à corriger |
+| F14 | basse | réglages abîmés perdus en silence ; démarrage automatique mal affiché ; double UAC | à corriger |
+| F15 | basse | fautes de frappe : seule une lettre oubliée est acceptée ; synonymes des commandes | à corriger |
+| T1 | moyenne | `rules.rs` : `Mots de passe.docx`, `mdp.txt`, `client_secret.json`… indexés | à corriger |
+| T2 | moyenne | service resté à une ancienne version si l'UAC est refusé, ou en portable | à corriger |
+| T3 | basse | noms et contenus encore visibles après un retrait d'accès | à corriger |
+| T4 | basse | nom à rallonge d'espaces : un `.exe` peut passer pour un PDF | à corriger |
+| T5 | basse | texte d'un fichier supprimé encore présent dans les fichiers de l'index | à corriger |
+| T6 | basse | service : le nom du canal est libre un instant si les quatre instances se ferment | à corriger |
+| T7 | basse | installation du service : le fichier rouvert peut différer de celui autorisé | à corriger |
+| T8 | basse | icône d'un raccourci sur un serveur, ou d'un `.exe` OneDrive en ligne seulement | à corriger |
+| T9 | info | `LoadLibrary` sans chemin non couvert par `/DEPENDENTLOADFLAG` | à corriger |
+| T10 | info | limite de 256 Mo décompressés : Office seulement, pas PDF | texte à préciser |
+| T11 | info | empreintes publiées au même endroit que les fichiers | à étudier |

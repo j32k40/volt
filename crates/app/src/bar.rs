@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
+use volt::confirm::{self, Answer, Pending};
 use volt::engine::{Action, Item};
 use volt_core::config::{Config, Language, Theme as ThemeChoice};
 use volt_core::hotkey::Hotkey;
@@ -49,7 +50,7 @@ struct State {
     /// Touche pressée avant l'arrivée des résultats qu'elle vise.
     early: Cell<Option<Key>>,
     /// Commande en attente d'une seconde validation.
-    pending: RefCell<Option<Action>>,
+    pending: RefCell<Option<Pending>>,
     requests: Sender<Request>,
     latest: Latest,
     config: RefCell<Config>,
@@ -510,21 +511,26 @@ impl State {
         self.rows.set_vec(rows);
         self.items.replace(items);
         bar.set_current(current.unwrap_or(0) as i32);
+        bar.invoke_show_current();
         let pending = self.pending.take().filter(|_| refined);
-        if let Some(action) = pending {
-            self.ask_to_confirm(action);
+        if let Some(pending) = pending {
+            self.ask_to_confirm(pending);
         }
     }
 
     /// Demande une seconde validation, sur la ligne de cette commande.
-    fn ask_to_confirm(&self, action: Action) {
-        let row = self.items.borrow().iter().position(|i| i.action == action);
+    fn ask_to_confirm(&self, pending: Pending) {
+        let row = self
+            .items
+            .borrow()
+            .iter()
+            .position(|i| i.action == pending.action);
         if let Some(row) = row {
             self.edit_row(row, |data| {
                 data.subtitle = self.texts.get().confirm_hint.into();
                 data.tag = self.texts.get().confirm.into();
             });
-            self.pending.replace(Some(action));
+            self.pending.replace(Some(pending));
         }
     }
 
@@ -534,9 +540,14 @@ impl State {
         };
         if let Action::System(command) = action
             && command.needs_confirmation()
-            && self.pending.borrow().as_ref() != Some(&action)
         {
-            return self.ask_to_confirm(action);
+            let now = Instant::now();
+            let answer = confirm::answer(self.pending.borrow().as_ref(), &action, now);
+            match answer {
+                Answer::Ask => return self.ask_to_confirm(Pending::new(action, now)),
+                Answer::Ignore => return,
+                Answer::Confirmed => {}
+            }
         }
         // Fermer d'abord : l'appli lancée peut ainsi prendre le focus.
         self.hide();
