@@ -82,7 +82,7 @@ Check 'raccourci supprimé' (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Sta
 
 # Version portable : rien hors de son dossier.
 $portable = Join-Path $env:PUBLIC 'volt-portable'
-Expand-Archive (Get-Item 'target\dist\volt-*-portable.zip') $portable
+Expand-Archive (Get-Item 'target\dist\volt-*-portable.zip' | Where-Object Name -NotMatch 'sense') $portable
 Start-Process "$portable\volt.exe" '--background'
 WaitUntil 'index portable enregistré' { Test-Path "$portable\data\names.idx" }
 Check 'aucune donnée dans le profil' (-not (Test-Path $data))

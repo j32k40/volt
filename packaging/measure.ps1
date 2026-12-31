@@ -6,7 +6,7 @@ Set-Location (Join-Path $PSScriptRoot '..')
 $bench = 'target\release\volt-bench.exe'
 $dir = Join-Path $env:PUBLIC 'volt-mesure'
 
-Expand-Archive (Get-Item 'target\dist\volt-*-portable.zip') $dir
+Expand-Archive (Get-Item 'target\dist\volt-*-portable.zip' | Where-Object Name -NotMatch 'sense') $dir
 Write-Host "$((Get-CimInstance Win32_Processor).Name), $env:NUMBER_OF_PROCESSORS cœurs, $([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)) Go"
 $start = Get-Date
 $volt = Start-Process "$dir\volt.exe" '--background' -PassThru
