@@ -34,7 +34,7 @@ Windows n'est pas encore verte.
    `package`. Si le p95 dépasse 50 ms, garder la fenêtre dessinée et masquée.
 5. Ajouter `docs/images/barre.png` (artefact `captures`) et
    `docs/releases/1.0.0.md`, exigé par `release.yml`.
-6. Relecture par trois agents : sécurité, concurrence et fuites, performance.
+6. Relecture par trois agents : constats et état dans [REVIEW.md](REVIEW.md).
 7. Étiquette `v1.0.0`, puis contrôle des fichiers publiés.
 
 ## Mesures
