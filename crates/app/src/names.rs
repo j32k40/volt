@@ -21,6 +21,8 @@ use volt_platform_windows::{com::Com, service, shell, system, volumes};
 /// perdent : un disque très actif ne doit pas provoquer des relectures en boucle.
 const MIN_PAUSE: Duration = Duration::from_secs(60);
 const MAX_PAUSE: Duration = Duration::from_secs(8 * 60);
+/// Avec le service, attente avant de tout relire malgré tout, en 10 à 20 secondes.
+const FULL_CHECK: Duration = Duration::from_secs(60 * 60);
 /// Temps laissé à une éjection.
 const EJECTION: Duration = Duration::from_secs(10);
 /// Temps laissé à un disque qui vient d'apparaître ou de disparaître.
@@ -181,6 +183,10 @@ impl Service {
         }
         if !loaded || self.catch_up(&now.watchers).is_err() {
             self.rescan(&mut now);
+        } else {
+            // Le journal ne dit pas qu'un dossier est devenu interdit : ses anciens noms
+            // resteraient visibles.
+            now.reread = Some(Instant::now() + FULL_CHECK);
         }
         loop {
             let message = match now.look_again.into_iter().chain(now.reread).min() {
@@ -243,7 +249,10 @@ impl Service {
 
     /// Prévoit une relecture. L'index continue de suivre le disque d'ici là.
     fn lost_changes(&self, now: &mut Following) {
-        if now.reread.is_none() {
+        if now.replay.is_some() {
+            // Une relecture est en cours : le délai se compte à partir de sa fin.
+            now.reread = Some(Instant::now());
+        } else if now.reread.is_none() {
             now.pause = if now.last.elapsed() < now.pause {
                 (now.pause * 2).min(MAX_PAUSE)
             } else {
@@ -372,6 +381,9 @@ impl Service {
         });
         let replay = now.replay.take().unwrap_or_default();
         now.last = Instant::now();
+        if now.reread.take().is_some() {
+            self.lost_changes(now);
+        }
         // Lecture interrompue par une erreur interne : l'index actuel reste en service.
         let Ok((mut index, positions)) = read else {
             return;

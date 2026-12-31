@@ -90,6 +90,16 @@ pub fn is_installed() -> bool {
     open(SERVICE_QUERY_STATUS).is_ok()
 }
 
+/// Vrai si le service installé n'est pas `program`, celui livré avec cette version. Lit les
+/// deux fichiers en entier : à ne pas appeler sur le fil d'interface au lancement.
+pub fn is_outdated(program: &Path) -> bool {
+    let installed = target().and_then(|t| std::fs::read(t).map_err(Error::from));
+    match (installed, std::fs::read(program)) {
+        (Ok(installed), Ok(shipped)) => is_installed() && installed != shipped,
+        _ => false,
+    }
+}
+
 /// Se connecte au service, après avoir vérifié que c'est bien lui.
 pub fn connect() -> Result<Pipe> {
     // Sans service en marche, un tube de ce nom ne peut être qu'un imposteur.

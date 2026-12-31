@@ -2,6 +2,7 @@
 
 use crate::{Id, IndexFull, NameIndex, SEPARATOR};
 use std::fs::{self, Metadata};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -209,10 +210,10 @@ pub fn commit(index: &mut NameIndex, ready: Ready) -> Result<(), IndexFull> {
         Ready::Rename(from, to, found) => {
             let parent = to.parent().and_then(|p| find(index, p));
             match (find(index, &from), parent, to.file_name()) {
-                (Some(id), Some(parent), Some(name)) if !is_in_system_folder(&to) => {
+                (Some(id), Some(parent), Some(name)) if !found.is_empty() => {
                     index.rename(id, Some(parent), &to_bytes(name))?;
                 }
-                // Parti là où l'index ne va pas, comme la corbeille.
+                // Parti là où l'index ne va pas, comme la corbeille ou un dossier interdit.
                 (Some(id), ..) => index.remove_tree(id),
                 (None, ..) => {}
             }
@@ -238,9 +239,12 @@ pub fn refresh(index: &std::sync::RwLock<NameIndex>, dirs: &[PathBuf]) -> Vec<Ch
     let mut out = Vec::new();
     for (dir, mut known) in known {
         let dir: PathBuf = from_bytes(&dir).into();
-        // Disparu ou interdit entre-temps : son dossier parent le dira.
-        if fs::read_dir(&dir).is_err() {
-            continue;
+        match fs::read_dir(&dir) {
+            Ok(_) => {}
+            // Devenu interdit : ses noms ne doivent plus être montrés.
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => {}
+            // Disparu entre-temps : son dossier parent le dira.
+            Err(_) => continue,
         }
         let mut added = Vec::new();
         for e in read_dir(&dir) {
@@ -402,6 +406,28 @@ mod tests {
         apply(&mut index, Change::Renamed(at("dossier1"), at("final")));
         assert_eq!(count(&index, "tardif"), 1);
         assert_eq!(count(&index, "fiche"), 600);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn names_in_a_folder_now_forbidden_are_not_shown() {
+        use std::os::unix::fs::PermissionsExt;
+        let (tmp, mut index) = tree();
+        let dir = tmp.path().join("dossier3/interne");
+        let allow = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+        let (from, to) = (dir.join("fiche0.txt"), dir.join("licenciement.txt"));
+        fs::rename(&from, &to).unwrap();
+        allow(0o000);
+        // L'administrateur, lui, lit tout : l'essai n'aurait pas de sens.
+        if fs::read_dir(&dir).is_err() {
+            apply(&mut index, Change::Renamed(from, to));
+            assert_eq!(count(&index, "licenciement"), 0);
+            let index = std::sync::RwLock::new(index);
+            let gone = refresh(&index, std::slice::from_ref(&dir));
+            assert_eq!(gone.len(), 19);
+            assert!(gone.iter().all(|c| matches!(c, Change::Removed(_))));
+        }
+        allow(0o755);
     }
 
     #[test]

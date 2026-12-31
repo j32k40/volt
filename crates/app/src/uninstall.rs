@@ -12,7 +12,7 @@ pub fn quit() -> Result<(), Box<dyn Error>> {
     if instance::ask_to_quit(INSTANCE, LIMIT)? {
         Ok(())
     } else {
-        Err(texts_for(&Storage::open()?.config()).still_running.into())
+        Err(texts_for(&Storage::open()?.config().0).still_running.into())
     }
 }
 
@@ -25,7 +25,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     if service::is_installed() {
         let _com = Com::init()?;
         service::change(&storage.service(), false)
-            .map_err(|e| format!("{} {e}", texts_for(&storage.config()).service_kept))?;
+            .map_err(|e| format!("{} {e}", texts_for(&storage.config().0).service_kept))?;
     }
     let removed = [
         system::set_start_with_windows(false),

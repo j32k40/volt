@@ -23,6 +23,10 @@ use volt_ui::slint::{self, ComponentHandle, Model, VecModel};
 use volt_ui::{Bar, ResultItem, Settings, Theme, Tray};
 
 const BAR_WIDTH: f32 = 680.0;
+/// Hauteur d'une ligne, et de tout le reste (saisie, message, rappel des touches), comme
+/// dans `bar.slint`.
+const ROW_HEIGHT: f32 = 48.0;
+const AROUND_ROWS: f32 = 56.0 + 32.0 + 28.0 + 9.0;
 pub const INSTANCE: &str = "Volt.Instance";
 /// Personne ne réagit plus vite à ce qui vient de s'afficher.
 const REACTION: Duration = Duration::from_millis(150);
@@ -94,7 +98,9 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
     };
     // Lus une fois avant l'ouverture de toute fenêtre.
     let storage = Storage::open()?;
-    let config = storage.config();
+    let (mut config, dropped) = storage.config();
+    // Windows fait foi : l'utilisateur a pu changer ce réglage ailleurs.
+    config.start_with_windows = system::starts_with_windows();
     let texts = texts_for(&config);
 
     let bar = Bar::new()?;
@@ -182,8 +188,20 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
         }
         if let Err(why) = registered {
             s.notice(&why);
+        } else if dropped {
+            s.notice(texts.settings_dropped);
         }
     });
+    let shipped = state.service.clone();
+    // Un ancien service garde ses anciens défauts : l'utilisateur doit le savoir.
+    let check = move || {
+        if service::is_outdated(&shipped) {
+            on_ui(|s| s.notice(s.texts.get().service_outdated));
+        }
+    };
+    let _ = std::thread::Builder::new()
+        .name("volt-version".into())
+        .spawn(check);
     slint::run_event_loop_until_quit()?;
     // Rompt les références croisées, pour que chaque ressource soit rendue.
     STATE.take();
@@ -191,7 +209,7 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn native(window: &slint::Window) -> Option<Window> {
+pub fn native(window: &slint::Window) -> Option<Window> {
     match window.window_handle().window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(Window::from_raw(h.hwnd.get())),
         _ => None,
@@ -244,20 +262,22 @@ impl State {
             return;
         }
         let state = Rc::downgrade(self);
-        let (fast, service) = (service::is_installed(), self.service.clone());
+        let service = self.service.clone();
         let opened = crate::settings::open(
             &self.config.borrow(),
-            fast,
+            service::is_installed(),
             self.texts.get(),
             move |config, want| {
-                if want != fast {
+                // D'abord ce qui peut échouer : l'accord de Windows n'est demandé qu'une fois.
+                state.upgrade().map_or(Ok(()), |s| s.configure(config))?;
+                if want != service::is_installed() || want && service::is_outdated(&service) {
                     crate::names::change_service(service.clone(), want, || {
                         on_ui(|s| {
                             let _ = s.requests.send(Request::Reread);
                         })
                     });
                 }
-                state.upgrade().map_or(Ok(()), |s| s.configure(config))
+                Ok(())
             },
         );
         match opened {
@@ -354,6 +374,10 @@ impl State {
             let y = s.y + s.height / 5;
             bar.window()
                 .set_position(slint::PhysicalPosition::new(x, y));
+            // Sur un petit écran ou à forte échelle, moins de lignes plutôt qu'une barre
+            // coupée par le bas.
+            let room = (s.y + s.height - y) as f32 / s.scale - AROUND_ROWS;
+            bar.set_visible_rows((room / ROW_HEIGHT).floor().clamp(2.0, 8.0) as i32);
         }
         self.open.set(true);
         if let Some(window) = native(bar.window()) {

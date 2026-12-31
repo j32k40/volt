@@ -35,17 +35,24 @@ pub fn serve() {
     }
 }
 
-fn work(mut ready: Option<Pipe>) {
+/// Chaque instance du canal sert toute la vie du service : son nom n'est jamais libre.
+fn work(ready: Option<Pipe>) {
+    let mut pipe = ready.unwrap_or_else(|| {
+        loop {
+            match Pipe::listen(PIPE, false) {
+                Ok(pipe) => return pipe,
+                Err(_) => std::thread::sleep(Duration::from_secs(1)),
+            }
+        }
+    });
     loop {
-        let pipe = ready.take().map_or_else(|| Pipe::listen(PIPE, false), Ok);
-        let Ok(mut pipe) = pipe else {
-            std::thread::sleep(Duration::from_secs(1));
-            continue;
-        };
         if pipe.accept().is_ok() {
             // Un client fautif ou parti : sa connexion se ferme, rien de plus.
             let _ = answer(&mut pipe);
+        } else {
+            std::thread::sleep(Duration::from_millis(100));
         }
+        pipe.next_client();
     }
 }
 

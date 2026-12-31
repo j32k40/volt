@@ -10,9 +10,13 @@ use windows::Win32::Security::{
     AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
     SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
 };
+use windows::Win32::System::LibraryLoader::{
+    LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS, SetSuspendState};
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
+    RegSetKeyValueW,
 };
 use windows::Win32::System::Shutdown::{
     EWX_LOGOFF, EWX_REBOOT, EWX_SHUTDOWN, EXIT_WINDOWS_FLAGS, ExitWindowsEx, LockWorkStation,
@@ -138,6 +142,14 @@ pub fn on_battery() -> bool {
     unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.ACLineStatus == 0
 }
 
+/// À appeler en premier : ce processus ne cherche plus ses bibliothèques que dans le
+/// dossier de Windows, jamais à côté du programme ou d'un document.
+pub fn load_only_system_libraries() {
+    // SAFETY: appel sans pointeur. Un échec laisse l'ordre de recherche habituel, déjà
+    // limité pour les bibliothèques liées à la compilation.
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+}
+
 /// Laisse le processeur aux autres fils, sans ralentir les accès au disque.
 pub fn yield_processor() {
     // SAFETY: agit seulement sur le fil courant. Un échec laisse la priorité normale.
@@ -149,6 +161,26 @@ pub fn yield_processor() {
 pub fn enter_background() {
     // SAFETY: agit seulement sur le fil courant. Un échec laisse la priorité normale.
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+}
+
+/// Vrai si Volt est lancé à l'ouverture de session.
+pub fn starts_with_windows() -> bool {
+    let (Ok(key), Ok(name)) = (wide(RUN_KEY), wide("Volt")) else {
+        return false;
+    };
+    // SAFETY: chaînes terminées par un zéro ; seule l'existence est demandée.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            None,
+        )
+    }
+    .is_ok()
 }
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";

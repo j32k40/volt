@@ -1,6 +1,7 @@
 //! Réglages, enregistrés en TOML. Une valeur invalide revient à son défaut.
 
 use crate::hotkey::Hotkey;
+use crate::lang::Lang;
 use crate::web::{WebShortcut, is_valid_template};
 use serde::{Deserialize, Serialize};
 
@@ -68,16 +69,39 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Erreur si le texte n'est pas du TOML valide : l'appelant garde alors
-    /// l'ancien fichier de côté avant d'écrire les valeurs par défaut.
-    pub fn from_toml(text: &str) -> Result<Self, toml::de::Error> {
-        let mut c: Self = toml::from_str(text)?;
-        c.hotkey = Hotkey::parse(&c.hotkey).unwrap_or_default().to_string();
+    /// Réglages du premier lancement.
+    pub fn first(lang: Lang) -> Self {
+        let mut c = Self::default();
+        if lang == Lang::En {
+            for s in &mut c.web_shortcuts {
+                s.url = s.url.replace("//fr.wikipedia.org", "//en.wikipedia.org");
+            }
+        }
+        c
+    }
+
+    /// Une valeur inconnue revient à son défaut sans toucher aux autres. Le booléen dit si
+    /// quelque chose a été écarté. Erreur si le texte n'est pas du TOML valide.
+    pub fn from_toml(text: &str) -> Result<(Self, bool), toml::de::Error> {
+        let mut table: toml::Table = toml::from_str(text)?;
+        let before = table.len();
+        table.retain(|key, value| {
+            let alone = toml::Table::from_iter([(key.to_string(), value.clone())]);
+            alone.try_into::<Self>().is_ok()
+        });
+        let mut dropped = table.len() < before;
+        let mut c: Self = table.try_into()?;
+        let hotkey = Hotkey::parse(&c.hotkey);
+        dropped |= hotkey.is_none();
+        c.hotkey = hotkey.unwrap_or_default().to_string();
         if !is_valid_template(&c.search_engine) {
             c.search_engine = DEFAULT_ENGINE.into();
+            dropped = true;
         }
+        let shortcuts = c.web_shortcuts.len();
         c.web_shortcuts.retain(WebShortcut::is_valid);
-        Ok(c)
+        dropped |= c.web_shortcuts.len() < shortcuts;
+        Ok((c, dropped))
     }
 
     pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
@@ -96,19 +120,39 @@ mod tests {
             theme: Theme::Dark,
             ..Config::default()
         };
-        assert_eq!(Config::from_toml(&c.to_toml().unwrap()).unwrap(), c);
+        assert_eq!(
+            Config::from_toml(&c.to_toml().unwrap()).unwrap(),
+            (c, false)
+        );
     }
 
     #[test]
     fn missing_or_bad_values_fall_back() {
-        assert_eq!(Config::from_toml("").unwrap(), Config::default());
-        let c = Config::from_toml(
+        assert_eq!(Config::from_toml("").unwrap(), (Config::default(), false));
+        let (c, dropped) = Config::from_toml(
             "hotkey = 'K'\nsearch_engine = 'file:///{q}'\n[[web_shortcuts]]\nkeyword = 'x'\nname = 'X'\nurl = 'javascript:{q}'",
         )
         .unwrap();
+        assert!(dropped);
         assert_eq!(c.hotkey, "Alt+Space");
         assert_eq!(c.search_engine, DEFAULT_ENGINE);
         assert!(c.web_shortcuts.is_empty());
         assert!(Config::from_toml("hotkey = [").is_err());
+    }
+
+    #[test]
+    fn one_unknown_value_does_not_lose_the_others() {
+        let text = "theme = 'blue'\nhotkey = 'Ctrl+K'\ncontent_folders = ['D:\\Notes']";
+        let (c, dropped) = Config::from_toml(text).unwrap();
+        assert!(dropped);
+        assert_eq!((c.theme, c.hotkey.as_str()), (Theme::System, "Ctrl+K"));
+        assert_eq!(c.content_folders, [r"D:\Notes"]);
+    }
+
+    #[test]
+    fn wikipedia_follows_the_first_language() {
+        let url = |lang| Config::first(lang).web_shortcuts[1].url.clone();
+        assert!(url(Lang::En).contains("//en.wikipedia"));
+        assert!(url(Lang::Fr).contains("//fr.wikipedia"));
     }
 }

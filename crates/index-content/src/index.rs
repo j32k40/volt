@@ -267,4 +267,18 @@ impl Update<'_> {
         self.writer.commit()?;
         self.owner.reader.reload()
     }
+
+    /// Efface pour de bon les textes retirés : tantivy les marque seulement, et ils
+    /// resteraient lisibles dans ses fichiers.
+    pub fn erase_removed(&mut self) -> tantivy::Result<()> {
+        for segment in self.owner.index.searchable_segment_metas()? {
+            if segment.has_deletes() {
+                self.writer.merge(&[segment.id()]).wait()?;
+            }
+        }
+        // Les anciens fichiers ne sont supprimés que s'ils ne sont plus lus.
+        self.owner.reader.reload()?;
+        self.writer.garbage_collect_files().wait()?;
+        Ok(())
+    }
 }

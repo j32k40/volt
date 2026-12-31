@@ -15,7 +15,7 @@ fuzz_target!(|data: &str| {
     if let Some(h) = Hotkey::parse(data) {
         assert_eq!(Hotkey::parse(&h.to_string()), Some(h));
     }
-    if let Ok(config) = Config::from_toml(data) {
+    if let Ok((config, _)) = Config::from_toml(data) {
         assert!(web::is_valid_template(&config.search_engine));
     }
     let (template, query) = data.split_once('\n').unwrap_or(("https://a.fr/?q={q}", data));

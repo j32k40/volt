@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use volt::engine::Passage;
 use volt_core::extraction::{Extracted, Kind, Unavailable};
-use volt_index_content::{ContentIndex, concerns, is_inside, sync};
+use volt_index_content::{ContentIndex, Outcome, concerns, is_inside, sync};
 use volt_platform_windows::drives::{self, Event, Watch, Watcher};
 use volt_platform_windows::sandbox::{Extractor, Failure, Limits};
 use volt_platform_windows::{system, volumes};
@@ -147,12 +147,19 @@ impl Service {
         };
         let mut watchers = HashMap::new();
         self.watch(&folders, &mut watchers);
+        let mut cleaned = false;
         loop {
             let news = RefCell::new(News::default());
             let go_on = || self.may_continue(&news);
             let extract = |kind, bytes: &[u8]| self.extract(kind, bytes);
             // Une erreur d'écriture (disque plein) sera retentée au prochain changement.
-            let _ = sync(index, &folders, &self.data, &extract, &go_on);
+            let synced = sync(index, &folders, &self.data, &extract, &go_on);
+            if !cleaned && synced.is_ok_and(|r| r.outcome == Outcome::Complete) {
+                // Anciennes versions des documents modifiés : une fois par lancement, car
+                // cela réécrit une partie de l'index.
+                cleaned = true;
+                let _ = index.update().and_then(|mut u| u.erase_removed());
+            }
             let mut news = news.into_inner();
             if !self.settle(&mut news) {
                 return;

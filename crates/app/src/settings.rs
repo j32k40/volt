@@ -1,5 +1,6 @@
 //! Fenêtre de réglages : remplissage, vérification et enregistrement.
 
+use crate::bar::native;
 use std::rc::Rc;
 use volt_core::config::{Config, Language, Theme};
 use volt_core::hotkey::Hotkey;
@@ -44,16 +45,20 @@ pub fn open(
     );
     ui.set_folders(folders.clone().into());
 
-    let list = folders.clone();
     let weak = ui.as_weak();
-    ui.on_add_folder(move || match dialog::pick_folder() {
-        Ok(Some(folder)) if list.iter().all(|f| f != folder.as_str()) => list.push(folder.into()),
-        Ok(_) => {}
-        Err(e) => {
-            if let Some(ui) = weak.upgrade() {
-                ui.set_error(e.message().into());
-            }
-        }
+    ui.on_add_folder(move || {
+        let Some(owner) = weak.upgrade().and_then(|ui| native(ui.window())) else {
+            return;
+        };
+        let weak = weak.clone();
+        // Sur un autre fil : la barre et le raccourci répondent pendant le choix.
+        let choose = move || {
+            let chosen = dialog::pick_folder(owner);
+            let _ = weak.upgrade_in_event_loop(move |ui| add_folder(&ui, chosen));
+        };
+        let _ = std::thread::Builder::new()
+            .name("volt-dialog".into())
+            .spawn(choose);
     });
     let list = folders.clone();
     ui.on_remove_folder(move |row| {
@@ -81,6 +86,23 @@ pub fn open(
     });
     ui.show()?;
     Ok(ui)
+}
+
+fn add_folder(ui: &Settings, chosen: volt_platform_windows::Result<Option<String>>) {
+    match chosen {
+        Ok(Some(folder)) => {
+            let folders = ui.get_folders();
+            let list = folders
+                .as_any()
+                .downcast_ref::<VecModel<SharedString>>()
+                .filter(|list| list.iter().all(|f| f != folder.as_str()));
+            if let Some(list) = list {
+                list.push(folder.into());
+            }
+        }
+        Ok(None) => {}
+        Err(e) => ui.set_error(e.message().into()),
+    }
 }
 
 fn position<T: PartialEq>(all: &[T], value: &T) -> i32 {
