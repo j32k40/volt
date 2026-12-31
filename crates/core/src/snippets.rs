@@ -28,7 +28,8 @@ impl TextShortcut {
     }
 
     /// Une ligne des réglages : « mot-clé, texte ». `\n` est un saut de ligne et `\\` une
-    /// barre, sauf dans un chemin de Windows, pris tel quel.
+    /// barre. Deviner les chemins de Windows serait ambigu : « C:\notes » est aussi
+    /// « C: », puis « otes » à la ligne.
     pub fn from_line(line: &str) -> Option<Self> {
         let (keyword, text) = line.split_once(',')?;
         let text = text.trim();
@@ -36,7 +37,7 @@ impl TextShortcut {
         let mut chars = text.chars();
         while let Some(c) = chars.next() {
             match c {
-                '\\' if !is_plain_path(text) => match chars.next() {
+                '\\' => match chars.next() {
                     Some('n') => out.push('\n'),
                     Some('\\') => out.push('\\'),
                     Some(other) => out.extend(['\\', other]),
@@ -53,23 +54,9 @@ impl TextShortcut {
     }
 
     pub fn to_line(&self) -> String {
-        if is_plain_path(&self.text) && !self.text.contains('\n') {
-            return format!("{}, {}", self.keyword, self.text);
-        }
         let text = self.text.replace('\\', "\\\\").replace('\n', "\\n");
         format!("{}, {text}", self.keyword)
     }
-}
-
-/// « C:\temp » ou « \\serveur\notes », avec des barres simples.
-fn is_plain_path(text: &str) -> bool {
-    let rest = match text.as_bytes() {
-        [drive, b':', b'\\'] => return drive.is_ascii_alphabetic(),
-        [drive, b':', rest @ ..] if drive.is_ascii_alphabetic() => rest,
-        [b'\\', rest @ ..] => rest,
-        _ => return false,
-    };
-    matches!(rest, [b'\\', next, ..] if *next != b'\\')
 }
 
 /// Lettre obtenue par un accent tapé en deux touches, comme « ^ » puis « e ». `None` si
@@ -348,12 +335,22 @@ mod tests {
         }
         let typed = TextShortcut::from_line(r"doc, C:\Users\Zoé").unwrap();
         assert_eq!(typed.text, r"C:\Users\Zoé");
-        for path in [r"C:\temp\notes", r"\\serveur\nas", r"C:\"] {
-            let typed = TextShortcut::from_line(&format!("doc, {path}")).unwrap();
-            assert_eq!(typed.text, path);
-            assert_eq!(TextShortcut::from_line(&typed.to_line()), Some(typed));
+        for (line, text) in [
+            (r"C:\temp", r"C:\temp"),
+            (r"C:\\temp\\notes", r"C:\temp\notes"),
+            (r"\\\\serveur\\nas", r"\\serveur\nas"),
+        ] {
+            let typed = TextShortcut::from_line(&format!("doc, {line}")).unwrap();
+            assert_eq!(typed.text, text);
         }
-        for text in ["C:\\new\nligne", "\\\\nas\n\\", "\\", "\\\\"] {
+        for text in [
+            r"\t2",
+            "C:\nabc",
+            "C:\\new\nligne",
+            "\\\\nas\n\\",
+            "\\",
+            "\\\\",
+        ] {
             let s = shortcut("abc", text);
             assert_eq!(TextShortcut::from_line(&s.to_line()), Some(s));
         }

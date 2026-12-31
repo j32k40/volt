@@ -153,7 +153,7 @@ Un relecteur indépendant. Aucun constat critique.
 | V6 | moyenne | échec de « oublier » passé sous silence | corrigé |
 | V7 | moyenne | copie temporaire de l'historique jamais effacée | corrigé |
 | V8 | moyenne | réglages abîmés : historique effacé | corrigé |
-| V9 | moyenne | chemins Windows abîmés dans les raccourcis | corrigé |
+| V9 | moyenne | chemins Windows abîmés dans les raccourcis | `\t` n'est plus interprété ; l'aide dit d'écrire `\\` pour une barre. Deviner les chemins s'est révélé ambigu (trouvé par le fuzzing) |
 | V10 | basse | limite de 30 jours non tenue sans nouvelle copie | corrigé : vérifiée à chaque ouverture |
 | V11 | basse | « Beekeeper » pris pour un gestionnaire de mots de passe | corrigé |
 | V12 | basse | `c++` impossible si `c+` existe ; accents composés jamais reconnus | corrigé |
