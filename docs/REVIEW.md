@@ -41,4 +41,18 @@ corrigé qu'après vérification dans le code. États : à vérifier, corrigé, 
 
 ## Concurrence et fuites
 
-Relecture en cours.
+| N° | Gravité | Constat | Correction proposée | État |
+| --- | --- | --- | --- | --- |
+| C1 | haute | `names.rs`, `content.rs` : disques et surveillants créés une seule fois ; après `Lost`, ou pour un disque branché ensuite, plus aucun suivi | suivre l'arrivée et le départ des volumes ; après `Lost`, retenter avant d'effacer | à vérifier |
+| C2 | haute | `content.rs` : un changement reçu pendant `sync` est rangé dans `news`, puis `settle` attend un autre message | relancer `sync` si `news` contient `Changed` | à vérifier |
+| C3 | haute | `scan.rs` : renommer un dossier perd les fichiers pas encore indexés | pour un dossier, retirer puis relire la branche | à vérifier |
+| C4 | haute | `names.rs` : chaque débordement en file provoque sa relecture complète (rejoint P6) | vider la file avant de relire, garder les `Lost` | à vérifier |
+| C5 | moyenne | `bar.rs` : Entrée agit sur une liste périmée ; la sélection glisse quand les passages arrivent ; confirmation effacée mais toujours active | lier les lignes à leur requête, différer Entrée, retrouver la ligne par son action | à vérifier |
+| C6 | moyenne | `worker.rs` : un appel lent au shell bloque les recherches (rejoint P2, P8) | second fil, mémoriser les échecs d'icône | à vérifier |
+| C7 | moyenne | service en démarrage différé, Volt n'attend pas ; activer l'option n'agit qu'au lancement suivant | attendre le service avec une limite ; relire après l'installation | à vérifier |
+| C8 | moyenne | dossier de profil choisi : indexation sans fin ou bloquée (rejoint P5) | voir P5 | à vérifier |
+| C9 | moyenne | `drives.rs` : un disque externe ne peut plus être éjecté | fermer la surveillance sur `DBT_DEVICEQUERYREMOVE` | à vérifier |
+| C10 | moyenne | fichiers mis à la corbeille à nouveau trouvables (rejoint P10) | filtrer les dossiers système dans `prepare` | à vérifier |
+| C11 | moyenne | `sandbox.rs` : délai dépassé sur une machine chargée, document classé illisible pour de bon | limiter le temps processeur ; délai réel : à réessayer | à vérifier |
+| C12 | basse | `bar.rs` : cycle `Rc` avec l'icône de notification, qui reste après la fermeture | `Rc::downgrade` | à vérifier |
+| C13 | basse | deux demandes UAC possibles ; bloc mémoire perdu si le presse-papiers est occupé ; second lancement perdu pendant la fermeture | corriger chaque cas | à vérifier |
