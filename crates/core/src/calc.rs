@@ -29,12 +29,18 @@ pub fn eval(input: &str, lang: Lang) -> Option<f64> {
 fn is_date(input: &str) -> bool {
     ['-', '/'].into_iter().any(|separator| {
         let parts: Vec<&str> = input.split(separator).collect();
-        let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
-        parts.iter().all(|p| digits(p))
-            && matches!(
-                parts.iter().map(|p| p.len()).collect::<Vec<_>>()[..],
-                [4, 1..=2, 1..=2] | [1..=2, 1..=2, 4]
-            )
+        if !parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())) {
+            return false;
+        }
+        let (year, a, b) = match (parts.iter().map(|p| p.len()).collect::<Vec<_>>())[..] {
+            [4, 1..=2, 1..=2] => (parts[0], parts[1], parts[2]),
+            [1..=2, 1..=2, 4] => (parts[2], parts[0], parts[1]),
+            _ => return false,
+        };
+        let [year, a, b] = [year, a, b].map(|p| p.parse::<u32>().unwrap_or(0));
+        // Le mois vient avant ou après le jour, selon les pays.
+        let is_day_and_month = |m, d| (1..=12).contains(&m) && (1..=31).contains(&d);
+        (1900..=2100).contains(&year) && (is_day_and_month(a, b) || is_day_and_month(b, a))
     })
 }
 
@@ -111,8 +117,10 @@ impl Parser {
             } else {
                 left.value - amount
             };
-            // Reste d'arrondi : 0,1 + 0,2 - 0,3 vaut 0, pas 5,5e-17.
-            if value.abs() <= 4.0 * f64::EPSILON * left.value.abs().max(amount.abs()) {
+            // Reste d'arrondi : 0,1 + 0,2 - 0,3 vaut 0, pas 5,5e-17. Entre entiers, il n'y en
+            // a pas.
+            let whole = left.value.fract() == 0.0 && amount.fract() == 0.0;
+            if !whole && value.abs() <= 4.0 * f64::EPSILON * left.value.abs().max(amount.abs()) {
                 value = 0.0;
             }
             left = Value {
@@ -296,6 +304,11 @@ mod tests {
             ("1,000 + 1", "2"),
             ("0,1 + 0,2 - 0,3", "0"),
             ("12/4/2", "1.5"),
+            ("1234567890123456 - 1234567890123455", "1"),
+            ("9007199254740992 - 9007199254740990", "2"),
+            ("1500/10/2", "75"),
+            ("5000/10/5", "100"),
+            ("2000-50-25", "1925"),
         ] {
             assert_eq!(show(input).as_deref(), Some(want), "{input}");
         }
@@ -327,6 +340,7 @@ mod tests {
             "1,2,3+1",
             "2024-10-12",
             "12/10/2024",
+            "10/25/2024",
         ] {
             assert_eq!(eval(input, Lang::Fr), None, "{input}");
         }

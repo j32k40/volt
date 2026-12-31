@@ -157,8 +157,7 @@ impl Service {
             if !cleaned && synced.is_ok_and(|r| r.outcome == Outcome::Complete) {
                 // Anciennes versions des documents modifiés : une fois par lancement, car
                 // cela réécrit une partie de l'index.
-                cleaned = true;
-                let _ = index.update().and_then(|mut u| u.erase_removed());
+                cleaned = index.update().and_then(|u| u.erase_removed()).is_ok();
             }
             let mut news = news.into_inner();
             if !self.settle(&mut news) {

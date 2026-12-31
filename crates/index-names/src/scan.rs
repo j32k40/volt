@@ -330,6 +330,22 @@ pub fn prepare(change: Change) -> Ready {
     }
 }
 
+/// Changements déjà appliqués une fois, à refaire après une relecture. Un renommage ne peut
+/// pas être refait tel quel : l'ancien nom a pu être repris entre-temps par un autre dossier,
+/// comme quand un programme se met à jour. L'état du disque aux deux endroits fait foi.
+pub fn replayed(changes: Vec<Change>) -> Vec<Change> {
+    let again = |change| match change {
+        Change::Renamed(from, to) => vec![
+            Change::Removed(from.clone()),
+            Change::Removed(to.clone()),
+            Change::Added(from),
+            Change::Added(to),
+        ],
+        other => vec![other],
+    };
+    changes.into_iter().flat_map(again).collect()
+}
+
 /// Met l'index à jour, sans accès au disque. Ajoute à `removed` les entrées retirées, dont
 /// le contenu reste à oublier : voir `forget_orphans`.
 pub fn commit(index: &mut NameIndex, ready: Ready, removed: &mut Vec<Id>) -> Result<(), IndexFull> {
@@ -626,12 +642,37 @@ mod tests {
             scan_shared(&shared, tmp.path(), 4, &|| (), &mut seen).unwrap();
         });
         forget_unseen(&shared, &seen);
-        for change in rx {
+        for change in replayed(rx.into_iter().collect()) {
             apply(&mut shared.write().unwrap(), change);
         }
         let mut fresh = NameIndex::new();
         scan(&mut fresh, tmp.path(), 4, &|| ()).unwrap();
         assert_eq!(all(&shared.read().unwrap()), all(&fresh));
+    }
+
+    #[test]
+    fn a_replaced_folder_is_not_mixed_with_the_old_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |name: &str| tmp.path().join(name);
+        for (dir, file) in [("app", "ancien.txt"), ("app.new", "nouveau.txt")] {
+            fs::create_dir(at(dir)).unwrap();
+            fs::write(at(dir).join(file), "").unwrap();
+        }
+        let mut index = NameIndex::new();
+        scan(&mut index, tmp.path(), 4, &|| ()).unwrap();
+        let mut changes = Vec::new();
+        for (from, to) in [("app", "app.old"), ("app.new", "app")] {
+            fs::rename(at(from), at(to)).unwrap();
+            let change = Change::Renamed(at(from), at(to));
+            apply(&mut index, change.clone());
+            changes.push(change);
+        }
+        for change in replayed(changes) {
+            apply(&mut index, change);
+        }
+        let mut fresh = NameIndex::new();
+        scan(&mut fresh, tmp.path(), 4, &|| ()).unwrap();
+        assert_eq!(all(&index), all(&fresh));
     }
 
     #[test]

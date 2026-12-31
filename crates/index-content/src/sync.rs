@@ -448,6 +448,32 @@ mod tests {
     }
 
     #[test]
+    fn a_removed_text_leaves_the_disk_while_parts_are_merged() {
+        // Huit parties de même taille : tantivy les regroupe au moment de l'effacement.
+        let filler = "mot ".repeat(3000);
+        for _ in 0..6 {
+            let tmp = tempfile::tempdir().unwrap();
+            let docs = tmp.path().join("docs");
+            fs::create_dir(&docs).unwrap();
+            let index = ContentIndex::open(&tmp.path().join("index")).unwrap();
+            for part in 0..7 {
+                for n in 0..20 {
+                    fs::write(docs.join(format!("{part}-{n}.txt")), &filler).unwrap();
+                }
+                fs::write(docs.join(format!("{part}.txt")), format!("zyzomys{part}")).unwrap();
+                all(&index, tmp.path());
+            }
+            fs::write(docs.join("dernier.txt"), "nouveau").unwrap();
+            fs::remove_file(docs.join("1.txt")).unwrap();
+            assert_eq!(all(&index, tmp.path()).removed, 1);
+            for file in fs::read_dir(tmp.path().join("index")).unwrap().flatten() {
+                let bytes = fs::read(file.path()).unwrap();
+                assert!(!bytes.windows(8).any(|w| w == b"zyzomys1"));
+            }
+        }
+    }
+
+    #[test]
     #[cfg(unix)]
     fn a_folder_now_forbidden_is_forgotten() {
         use std::os::unix::fs::PermissionsExt;

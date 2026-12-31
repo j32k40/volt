@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::ops::Bound;
 use std::path::Path;
 use tantivy::collector::TopDocs;
+use tantivy::indexer::NoMergePolicy;
 use tantivy::query::{BooleanQuery, InvertedIndexRangeQuery, Query, TermQuery};
 use tantivy::schema::{
     BytesOptions, FAST, Field, IndexRecordOption, STORED, Schema, TextFieldIndexing, TextOptions,
@@ -278,15 +279,20 @@ impl Update<'_> {
 
     /// Efface pour de bon les textes retirés : tantivy les marque seulement, et ils
     /// resteraient lisibles dans ses fichiers.
-    pub fn erase_removed(&mut self) -> tantivy::Result<()> {
+    pub fn erase_removed(self) -> tantivy::Result<()> {
+        // tantivy regroupe de lui-même les petites parties après un enregistrement. Viser
+        // une partie qu'il regroupe au même moment ferait échouer l'un des deux.
+        self.writer.wait_merging_threads()?;
+        let mut writer: IndexWriter = self.owner.index.writer_with_num_threads(1, WRITER_MEMORY)?;
+        writer.set_merge_policy(Box::new(NoMergePolicy));
         for segment in self.owner.index.searchable_segment_metas()? {
             if segment.has_deletes() {
-                self.writer.merge(&[segment.id()]).wait()?;
+                writer.merge(&[segment.id()]).wait()?;
             }
         }
         // Les anciens fichiers ne sont supprimés que s'ils ne sont plus lus.
         self.owner.reader.reload()?;
-        self.writer.garbage_collect_files().wait()?;
+        writer.garbage_collect_files().wait()?;
         Ok(())
     }
 }

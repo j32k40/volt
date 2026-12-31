@@ -139,7 +139,10 @@ impl Pipe {
     pub fn next_client(&mut self) {
         self.finish_within(self.timeout);
         // Fin du flux quand le client ferme sa connexion.
-        while matches!(io::Read::read(self, &mut [0; 64]), Ok(1..)) {}
+        // L'échéance est revue ici aussi : une lecture déjà prête aboutit même en retard.
+        while self.deadline.is_some_and(|d| Instant::now() < d)
+            && matches!(io::Read::read(self, &mut [0; 64]), Ok(1..))
+        {}
         self.deadline = None;
         // SAFETY: le canal est ouvert, sans opération en cours. Un échec signifie que le
         // client est déjà détaché.

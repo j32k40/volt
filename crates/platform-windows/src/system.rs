@@ -15,8 +15,8 @@ use windows::Win32::System::LibraryLoader::{
 };
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS, SetSuspendState};
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
-    RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
 use windows::Win32::System::Shutdown::{
     EWX_LOGOFF, EWX_REBOOT, EWX_SHUTDOWN, EXIT_WINDOWS_FLAGS, ExitWindowsEx, LockWorkStation,
@@ -168,6 +168,9 @@ pub fn starts_with_windows() -> bool {
     let (Ok(key), Ok(name)) = (wide(RUN_KEY), wide("Volt")) else {
         return false;
     };
+    if is_switched_off() {
+        return false;
+    }
     // SAFETY: chaînes terminées par un zéro ; seule l'existence est demandée.
     unsafe {
         RegGetValueW(
@@ -185,18 +188,53 @@ pub fn starts_with_windows() -> bool {
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
+/// Choix fait dans le Gestionnaire des tâches ou les Paramètres, qui l'emporte.
+const APPROVED_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+/// Vrai si l'utilisateur a désactivé ce lancement depuis Windows. Le premier octet est alors
+/// impair ; Windows ne documente pas ce format.
+fn is_switched_off() -> bool {
+    let (Ok(key), Ok(name)) = (wide(APPROVED_KEY), wide("Volt")) else {
+        return false;
+    };
+    let mut state = [0u8; 12];
+    let mut len = size_of_val(&state) as u32;
+    // SAFETY: chaînes terminées par un zéro ; le tampon et sa taille vont ensemble.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(state.as_mut_ptr().cast()),
+            Some(&mut len),
+        )
+    };
+    read.is_ok() && len > 0 && state[0] & 1 == 1
+}
+
+/// Retire cette valeur, si elle existe.
+fn delete_value(key: PCWSTR, name: PCWSTR) -> Result<()> {
+    // SAFETY: chaînes terminées par un zéro, vivantes pendant l'appel.
+    let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name) };
+    if status == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        status.ok()
+    }
+}
+
 /// Active ou retire le lancement à l'ouverture de session, pour cet utilisateur.
 pub fn set_start_with_windows(enabled: bool) -> Result<()> {
     let (key, name) = (wide(RUN_KEY)?, wide("Volt")?);
     let (key, name) = (PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()));
+    // Demandé dans Volt : le choix fait auparavant dans Windows ne tient plus.
+    let approved = wide(APPROVED_KEY)?;
+    delete_value(PCWSTR(approved.as_ptr()), name)?;
     if !enabled {
-        // SAFETY: chaînes terminées par un zéro, vivantes pendant l'appel.
-        let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name) };
-        return if status == ERROR_FILE_NOT_FOUND {
-            Ok(())
-        } else {
-            status.ok()
-        };
+        return delete_value(key, name);
     }
     let exe = std::env::current_exe().map_err(Error::from)?;
     // Le chemin de Volt lui-même, entre guillemets : `"` est interdit dans un nom.

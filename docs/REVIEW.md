@@ -118,3 +118,23 @@ de nouveau ici, sur le code retenu.
 | P9 | contenu : chaque fichier est ouvert pour lire sa date | écarté : la date du listage peut être en retard, un document modifié serait manqué |
 | P10 | lignes de résultats recréées à chaque réponse | écarté : environ 1 ms, pour plus de code |
 | P11 | position redonnée à chaque ouverture | corrigé (1.1) |
+
+## Relecture finale de la v1.1
+
+Un autre relecteur indépendant, sur tout ce qui change depuis la 1.0.1. Aucun constat
+critique. Tous les constats sont corrigés.
+
+| N° | Gravité | Constat | Correction |
+| --- | --- | --- | --- |
+| F1 | haute | avec le service NTFS, des changements perdus n'étaient rattrapés qu'au bout d'une heure | la relecture de contrôle et celle après une perte ont chacune leur heure |
+| F2 | moyenne | « paie » donnait Paint avant `paie.pdf` | une faute de frappe passe après un fichier qui contient bien le mot |
+| F3 | moyenne | texte supprimé parfois encore sur le disque, si tantivy regroupait ses fichiers au même moment | l'effacement attend la fin de ces regroupements, et est retenté après un échec ; essai ajouté |
+| F4 | basse | calculatrice : `1234567890123456 - 1234567890123455` donnait 0 | corrigé |
+| F5 | basse | calculatrice : `1500/10/2` pris pour une date | seules les dates plausibles sont écartées |
+| F6 | basse | noms fantômes si un dossier est remplacé pendant une relecture | l'état du disque aux deux endroits est relu ; essai ajouté |
+| F7 | basse | un disque dont le suivi s'arrête pendant une relecture était oublié | ses noms sont gardés, et il est relu au lancement suivant |
+| F8 | basse | installer le service pendant la première lecture retardait son usage | corrigé |
+| F9 | basse | un client local pouvait occuper le service au-delà de la limite de temps | limite revue à chaque lecture |
+| F10 | basse | démarrage avec Windows affiché actif alors que Windows l'avait désactivé | corrigé, essai ajouté |
+
+F1, F7, F8 et F9 sont corrigés par relecture du code, sans essai dédié.

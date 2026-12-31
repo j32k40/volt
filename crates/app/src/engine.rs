@@ -72,6 +72,13 @@ impl Action {
     }
 }
 
+/// Vrai si un mot de `name` commence par `query`.
+fn has_word(name: &str, query: &str) -> bool {
+    let (name, query) = (text::fold(name), text::fold(query));
+    name.match_indices(&query)
+        .any(|(at, _)| !name[..at].ends_with(char::is_alphanumeric))
+}
+
 fn file_id(path: &[u8]) -> String {
     format!("file:{}", String::from_utf8_lossy(path))
 }
@@ -115,8 +122,22 @@ impl Sources<'_> {
 
         let mut ranked = self.apps_and_commands(query);
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
-        items.extend(ranked.into_iter().take(MAX_APPS).map(|(_, item)| item));
-        items.extend(self.files());
+        let files = self.files();
+        // Une faute de frappe n'est cherchée que si rien ne correspond : elle rapproche aussi
+        // des mots sans rapport, comme « paie » et « Paint ». Elle passe donc après les
+        // fichiers si l'un d'eux contient bien ce mot.
+        let mut typos = Vec::new();
+        if ranked.is_empty() {
+            let fuzzy = Fuzzy::new(query);
+            typos = self.named_like(|name| fuzzy.is_typo_of(name).then_some(1));
+            if !files.iter().any(|f| has_word(&f.title, query)) {
+                ranked.append(&mut typos);
+            }
+        }
+        let items_of = |found: Vec<(f64, Item)>| found.into_iter().take(MAX_APPS).map(|(_, i)| i);
+        items.extend(items_of(ranked));
+        items.extend(files);
+        items.extend(items_of(typos));
         items.extend(self.passages());
 
         // Toujours en dernier : la recherche web reste accessible sans gêner.
@@ -216,12 +237,7 @@ impl Sources<'_> {
                 found.push(self.command(1, name, command));
             }
         }
-        if !found.is_empty() {
-            return found;
-        }
-        // Une faute de frappe n'est cherchée que si rien ne correspond : elle rapproche
-        // aussi des mots sans rapport.
-        self.named_like(|name| fuzzy.is_typo_of(name).then_some(1))
+        found
     }
 
     fn named_like(&self, mut score: impl FnMut(&str) -> Option<u32>) -> Vec<(f64, Item)> {
@@ -365,6 +381,36 @@ mod tests {
             assert_eq!(first(q).action, Action::System(SystemCommand::ShutDown));
         }
         assert_eq!(first("reboot").title, "Reboot");
+    }
+
+    #[test]
+    fn a_file_with_the_word_comes_before_a_typo() {
+        let titles = |query: &str, file: &str| -> Vec<String> {
+            let app = |name: &str| App {
+                name: name.into(),
+                id: name.into(),
+            };
+            let source = Sources {
+                apps: &[app("Paint"), app("Notepad")],
+                config: &Config::default(),
+                usage: &Usage::default(),
+                files: &[FileHit {
+                    path: file.into(),
+                    dir: false,
+                    score: 4990,
+                }],
+                passages: &[],
+                texts: Lang::Fr.texts(),
+                now: 0,
+            };
+            let items = source.results(query);
+            items.into_iter().take(2).map(|i| i.title).collect()
+        };
+        assert_eq!(titles("paie", "paie.pdf"), ["paie.pdf", "Paint"]);
+        assert_eq!(titles("paie", "Fiche de paie.pdf")[1], "Paint");
+        assert_eq!(titles("notes", "notes.txt"), ["notes.txt", "Notepad"]);
+        assert_eq!(titles("reste", "reste.xlsx")[0], "reste.xlsx");
+        assert_eq!(titles("piant", "copiants.txt"), ["Paint", "copiants.txt"]);
     }
 
     #[test]

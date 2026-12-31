@@ -1,6 +1,6 @@
 # Modèle de menace
 
-Version couverte : v1.0. À relire avant chaque version (voir ROADMAP.md).
+Version couverte : v1.1. À relire avant chaque version (voir ROADMAP.md).
 
 Les parades signalées ici sont essayées sous Windows à chaque CI, sauf mention
 contraire dans PROGRESS.md.

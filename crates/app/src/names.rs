@@ -12,7 +12,7 @@ use volt::engine::FileHit;
 use volt_core::files::Change;
 use volt_core::volume::{Position, Request};
 use volt_index_names::scan::{
-    Seen, commit, forget_orphans, forget_unseen, prepare, refresh, scan_shared,
+    Seen, commit, forget_orphans, forget_unseen, prepare, refresh, replayed, scan_shared,
 };
 use volt_index_names::{IndexFull, NameIndex, volume};
 use volt_platform_windows::drives::{self, Event, Watch, Watcher};
@@ -124,6 +124,10 @@ struct Following {
     look_again: Option<Instant>,
     /// Heure de la prochaine relecture complète, si des changements sont perdus.
     reread: Option<Instant>,
+    /// Heure de la relecture faite même si rien ne semble perdu.
+    full_check: Option<Instant>,
+    /// Vrai si des changements ont été perdus pendant la relecture en cours.
+    lost: bool,
     /// Fin de la dernière relecture, et délai avant la suivante.
     last: Instant,
     pause: Duration,
@@ -173,6 +177,8 @@ impl Service {
             watchers: Watchers::new(),
             look_again: None,
             reread: None,
+            full_check: None,
+            lost: false,
             last: Instant::now(),
             pause: MIN_PAUSE,
             replay: None,
@@ -189,10 +195,11 @@ impl Service {
         } else {
             // Le journal ne dit pas qu'un dossier est devenu interdit : ses anciens noms
             // resteraient visibles.
-            now.reread = Some(Instant::now() + FULL_CHECK);
+            now.full_check = Some(Instant::now() + FULL_CHECK);
         }
         loop {
-            let message = match now.look_again.into_iter().chain(now.reread).min() {
+            let planned = [now.look_again, now.reread, now.full_check];
+            let message = match planned.into_iter().flatten().min() {
                 // Attente bloquante : aucun réveil quand le disque ne bouge pas.
                 None => self.rx.recv().ok(),
                 Some(at) => {
@@ -208,7 +215,7 @@ impl Service {
                 now.look_again = None;
                 self.look_at_drives(&mut now.watchers);
             }
-            if due(now.reread) {
+            if due(now.reread) || due(now.full_check) {
                 self.rescan(&mut now);
             }
         }
@@ -258,7 +265,7 @@ impl Service {
     fn lost_changes(&self, now: &mut Following) {
         if now.replay.is_some() {
             // Une relecture est en cours : le délai se compte à partir de sa fin.
-            now.reread = Some(Instant::now());
+            now.lost = true;
         } else if now.reread.is_none() {
             now.pause = if now.last.elapsed() < now.pause {
                 (now.pause * 2).min(MAX_PAUSE)
@@ -370,6 +377,7 @@ impl Service {
             self.handle(message, now);
         }
         now.reread = None;
+        now.full_check = None;
         now.replay = Some(Vec::new());
         self.watch_new(&mut now.watchers);
         let drives: Vec<PathBuf> = now.watchers.keys().cloned().collect();
@@ -390,16 +398,20 @@ impl Service {
         });
         let replay = now.replay.take().unwrap_or_default();
         now.last = Instant::now();
-        if now.reread.take().is_some() {
+        if std::mem::take(&mut now.lost) {
             self.lost_changes(now);
         }
         // Lecture interrompue par une erreur interne : rien n'est retiré.
-        if let Ok((seen, positions)) = read {
+        if let Ok((seen, mut positions)) = read {
             for seen in seen {
                 forget_unseen(&self.index, &seen);
             }
-            self.forget_missing(&now.watchers.keys().cloned().collect::<Vec<_>>());
-            self.apply(replay);
+            // Un disque présent mais plus suivi garde ses noms. Sans sa position, il sera
+            // relu au prochain lancement.
+            self.forget_missing(&drives::local());
+            let followed: Vec<u8> = now.watchers.keys().filter_map(|d| letter(d)).collect();
+            positions.retain(|drive, _| followed.contains(drive));
+            self.apply(replayed(replay));
             self.compact();
             self.save(&positions);
         }
