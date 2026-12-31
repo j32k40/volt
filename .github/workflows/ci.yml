@@ -34,6 +34,11 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # L'extracteur doit exister à côté de volt.exe pour le test de bout en bout.
       - run: cargo build --workspace --locked
+      # Les machines de GitHub n'ont pas forcément de langue de lecture des images.
+      - name: Langue de lecture des images
+        shell: pwsh
+        timeout-minutes: 15
+        run: packaging/ocr.ps1
       # Tous les tests s'exécutent, même si l'un échoue.
       - run: cargo test --workspace --locked --no-fail-fast -- --nocapture
       # Installe le service et crée un compte sans droits : machine jetable requise.
@@ -73,6 +78,11 @@ jobs:
         with:
           name: volt
           path: target/dist
+      # Les machines de GitHub n'ont pas forcément de langue de lecture des images.
+      - name: Langue de lecture des images
+        shell: pwsh
+        timeout-minutes: 15
+        run: packaging/ocr.ps1
       - name: Bout en bout et latence, version optimisée
         timeout-minutes: 30
         run: cargo test --release -p volt --locked --test e2e -- --nocapture
