@@ -10,7 +10,7 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 | [1.0.1](https://github.com/j32k40/volt/releases/tag/v1.0.1) | publiée le 31 décembre 2026 |
 | [1.1.0](https://github.com/j32k40/volt/releases/tag/v1.1.0) | publiée le 31 décembre 2026 |
 | [1.2.0](https://github.com/j32k40/volt/releases/tag/v1.2.0) | publiée le 31 décembre 2026 |
-| [1.3.0](https://github.com/j32k40/volt/releases/tag/v1.3.0) | en cours de publication |
+| [1.3.0](https://github.com/j32k40/volt/releases/tag/v1.3.0) | publiée le 31 décembre 2026 |
 | 1.4 | codée, [demande de fusion 4](https://github.com/j32k40/volt/pull/4) |
 
 L'étiquette `v1.0.0` existe, sans fichiers (décision 26 dans [DECISIONS.md](DECISIONS.md)).
@@ -66,8 +66,8 @@ laquelle s'il échoue de nouveau.
 
 ## Où reprendre
 
-Publier la 1.3. Puis finir la 1.4 : modèle de menace, relecture indépendante,
-mesures.
+1.4 : code, relecture et essais Windows terminés sur la branche `v1.4`. Reste la publication,
+avec l’accord de l’utilisateur.
 
 ## Mesures
 
