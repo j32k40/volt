@@ -8,10 +8,15 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+crc32fast = "1.5"
+jiff = "0.2"
 libfuzzer-sys = "0.4"
+tempfile = "3"
 volt-core = { path = "../crates/core" }
 volt-extract = { path = "../crates/extract" }
+volt-index-content = { path = "../crates/index-content" }
 volt-index-names = { path = "../crates/index-names" }
+volt-tools = { path = "../crates/tools" }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 zip = { version = "9.10.1", default-features = false }
 
@@ -56,6 +61,20 @@ bench = false
 [[bin]]
 name = "bitmap"
 path = "fuzz_targets/bitmap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vectors"
+path = "fuzz_targets/vectors.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tools"
+path = "fuzz_targets/tools.rs"
 test = false
 doc = false
 bench = false

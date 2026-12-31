@@ -41,6 +41,12 @@ pub struct Config {
     pub read_images: bool,
     /// Désactivé au départ : à l'utilisateur de décider si ses copies sont retenues.
     pub clipboard_history: bool,
+    /// Préparer les documents pour la recherche par le sens.
+    pub meaning: bool,
+    /// Extensions refusées, par leur identifiant.
+    pub disabled_tools: Vec<String>,
+    /// Laisser le raccourci aux jeux et aux applis en plein écran.
+    pub quiet_in_full_screen: bool,
 }
 
 impl Default for Config {
@@ -73,6 +79,9 @@ impl Default for Config {
             text_shortcuts: Vec::new(),
             read_images: true,
             clipboard_history: false,
+            meaning: false,
+            disabled_tools: Vec::new(),
+            quiet_in_full_screen: false,
         }
     }
 }
@@ -106,6 +115,10 @@ impl Config {
         if !is_valid_template(&c.search_engine) {
             c.search_engine = DEFAULT_ENGINE.into();
             dropped = true;
+        }
+        // Les identifiants sont en minuscules ; le fichier a pu être écrit à la main.
+        for id in &mut c.disabled_tools {
+            *id = id.trim().to_lowercase();
         }
         let shortcuts = c.web_shortcuts.len();
         c.web_shortcuts.retain(WebShortcut::is_valid);

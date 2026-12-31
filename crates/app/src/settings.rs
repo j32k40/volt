@@ -1,7 +1,10 @@
 //! Fenêtre de réglages : remplissage, vérification et enregistrement.
 
 use crate::bar::native;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use volt_core::config::{Config, Language, Theme};
 use volt_core::hotkey::Hotkey;
 use volt_core::lang::Texts;
@@ -14,17 +17,26 @@ use volt_ui::{Settings, SettingsTexts};
 const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
 const LANGUAGES: [Language; 3] = [Language::System, Language::Fr, Language::En];
 
-/// `fast` indique si le service NTFS est installé. `save` reçoit des réglages déjà
+/// `fast` indique si le service NTFS est installé, et `sense` est le programme de la recherche
+/// par le sens, qui peut manquer. `save` reçoit des réglages déjà
 /// vérifiés et l'état voulu du service, et peut renvoyer un message d'erreur.
 pub fn open(
     config: &Config,
     fast: bool,
     dark: bool,
+    sense: PathBuf,
     t: &'static Texts,
     save: impl Fn(Config, bool) -> Result<(), String> + 'static,
 ) -> Result<Settings, PlatformError> {
     let ui = Settings::new()?;
     ui.set_t(texts(t));
+    // Sur un autre fil : celui de l'interface n'attend jamais un disque.
+    let missing = Arc::new(AtomicBool::new(false));
+    let found = missing.clone();
+    let look = move || found.store(!sense.is_file(), Ordering::Relaxed);
+    let _ = std::thread::Builder::new()
+        .name("volt-look".into())
+        .spawn(look);
     ui.invoke_use_theme(dark);
     ui.set_hotkey(config.hotkey.as_str().into());
     ui.set_theme(position(&THEMES, &config.theme));
@@ -46,6 +58,9 @@ pub fn open(
     ui.set_texts(lines.join("\n").into());
     ui.set_clipboard(config.clipboard_history);
     ui.set_images(config.read_images);
+    ui.set_quiet(config.quiet_in_full_screen);
+    ui.set_meaning(config.meaning);
+    ui.set_tools(config.disabled_tools.join(", ").into());
     let folders: Rc<VecModel<SharedString>> = Rc::new(
         config
             .content_folders
@@ -88,7 +103,12 @@ pub fn open(
     let weak = ui.as_weak();
     ui.on_saved(move || {
         let Some(ui) = weak.upgrade() else { return };
-        match read(&ui, t).and_then(|c| save(c, ui.get_fast())) {
+        let checked =
+            read(&ui, t).and_then(|c| match c.meaning && missing.load(Ordering::Relaxed) {
+                true => Err(t.set_meaning_missing.into()),
+                false => Ok(c),
+            });
+        match checked.and_then(|c| save(c, ui.get_fast())) {
             Ok(()) => {
                 let _ = ui.hide();
             }
@@ -140,8 +160,24 @@ fn read(ui: &Settings, t: &Texts) -> Result<Config, String> {
         text_shortcuts: text_shortcuts(&ui.get_texts(), t)?,
         clipboard_history: ui.get_clipboard(),
         read_images: ui.get_images(),
+        quiet_in_full_screen: ui.get_quiet(),
+        meaning: ui.get_meaning(),
+        disabled_tools: disabled_tools(&ui.get_tools(), t)?,
         content_folders: ui.get_folders().iter().map(String::from).collect(),
     })
+}
+
+fn disabled_tools(text: &str, t: &Texts) -> Result<Vec<String>, String> {
+    let ids = text.split(',').map(str::trim).filter(|id| !id.is_empty());
+    ids.map(|id| {
+        let known = volt_tools::TOOLS
+            .iter()
+            .find(|tool| tool.id.eq_ignore_ascii_case(id));
+        known
+            .map(|tool| tool.id.to_owned())
+            .ok_or_else(|| format!("{} {id}", t.set_tools_bad))
+    })
+    .collect()
 }
 
 fn shortcuts(text: &str, t: &Texts) -> Result<Vec<WebShortcut>, String> {
@@ -200,6 +236,11 @@ fn texts(t: &Texts) -> SettingsTexts {
         clipboard_help: t.set_clipboard_help.into(),
         images: t.set_images.into(),
         images_help: t.set_images_help.into(),
+        tools: t.set_tools.into(),
+        tools_help: t.set_tools_help.into(),
+        quiet: t.set_quiet.into(),
+        meaning: t.set_meaning.into(),
+        meaning_help: t.set_meaning_help.into(),
         folders: t.set_folders.into(),
         folders_help: t.set_folders_help.into(),
         add: t.add_folder.into(),

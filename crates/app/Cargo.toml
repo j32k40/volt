@@ -8,14 +8,20 @@ publish.workspace = true
 
 [dependencies]
 volt-core = { path = "../core" }
+volt-tools = { path = "../tools" }
 
 [target.'cfg(windows)'.dependencies]
+getrandom = "0.4"
+jiff = "0.2"
 raw-window-handle = "0.6.2"
 toml = "1.2.3"
 volt-index-content = { path = "../index-content" }
 volt-index-names = { path = "../index-names" }
 volt-platform-windows = { path = "../platform-windows" }
 volt-ui = { path = "../ui" }
+
+[dev-dependencies]
+jiff = "0.2"
 
 [target.'cfg(windows)'.dev-dependencies]
 png = "0.18"

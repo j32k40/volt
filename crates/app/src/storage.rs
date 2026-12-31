@@ -61,6 +61,15 @@ impl Storage {
         self.program.join("volt-extract.exe")
     }
 
+    /// Module de la recherche par le sens, installé à part.
+    pub fn sense(&self) -> PathBuf {
+        self.program.join("sense").join("volt-sense.exe")
+    }
+
+    pub fn vectors(&self) -> Option<PathBuf> {
+        self.private.then(|| self.dir.join("sense.vec"))
+    }
+
     pub fn service(&self) -> PathBuf {
         self.program.join("volt-service.exe")
     }

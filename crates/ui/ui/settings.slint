@@ -22,6 +22,11 @@ export struct SettingsTexts {
     clipboard-help: string,
     images: string,
     images-help: string,
+    tools: string,
+    tools-help: string,
+    quiet: string,
+    meaning: string,
+    meaning-help: string,
     folders: string,
     folders-help: string,
     add: string,
@@ -52,6 +57,9 @@ export component Settings inherits Window {
     in-out property <string> shortcuts <=> shortcuts-input.text;
     in-out property <string> texts <=> texts-input.text;
     in-out property <bool> clipboard <=> clipboard-input.checked;
+    in-out property <bool> quiet <=> quiet-input.checked;
+    in-out property <bool> meaning <=> meaning-input.checked;
+    in-out property <string> tools <=> tools-input.text;
     in-out property <bool> images <=> images-input.checked;
     in property <[string]> folders;
 
@@ -66,7 +74,7 @@ export component Settings inherits Window {
 
     title: "Volt – " + t.title;
     preferred-width: 620px;
-    preferred-height: 680px;
+    preferred-height: 620px;
     min-width: 460px;
     min-height: 400px;
     default-font-family: "Segoe UI";
@@ -102,6 +110,7 @@ export component Settings inherits Window {
                     }
                 }
                 startup-input := CheckBox { text: t.startup; }
+                quiet-input := CheckBox { text: t.quiet; }
                 Field {
                     help: t.fast-help;
                     fast-input := CheckBox { text: t.fast; }
@@ -134,6 +143,11 @@ export component Settings inherits Window {
                     clipboard-input := CheckBox { text: t.clipboard; }
                 }
                 Field {
+                    label: t.tools;
+                    help: t.tools-help;
+                    tools-input := LineEdit { accessible-label: t.tools; }
+                }
+                Field {
                     label: t.folders;
                     help: t.folders-help;
                     for folder[i] in root.folders: HorizontalLayout {
@@ -158,6 +172,10 @@ export component Settings inherits Window {
                 Field {
                     help: t.images-help;
                     images-input := CheckBox { text: t.images; }
+                }
+                Field {
+                    help: t.meaning-help;
+                    meaning-input := CheckBox { text: t.meaning; }
                 }
             }
         }

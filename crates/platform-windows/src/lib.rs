@@ -13,13 +13,16 @@ pub mod icon;
 pub mod input;
 pub mod instance;
 mod message;
+pub mod network;
 pub mod ntfs;
 pub mod pipe;
 pub mod protect;
 pub mod sandbox;
 pub mod service;
 pub mod shell;
+pub mod sound;
 pub mod system;
+pub mod tasks;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod typing;

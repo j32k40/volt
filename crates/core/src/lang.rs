@@ -17,7 +17,7 @@ macro_rules! texts {
 }
 
 texts! {
-    placeholder: "Applis, fichiers, calculs, web…", "Apps, files, math, web…";
+    placeholder: "Applis, fichiers, calculs, web…   ? pour l’aide", "Apps, files, math, web…   ? for help";
     tag_app: "Appli", "App";
     tag_file: "Fichier", "File";
     tag_program: "Programme", "Program";
@@ -46,6 +46,48 @@ texts! {
     image_too_big: "Cette image est trop grande. Capturez une zone plus petite.", "This image is too large. Capture a smaller area.";
     image_slow: "La lecture de cette image a pris trop de temps.", "Reading this image took too long.";
     image_no_ocr: "Windows n’a aucune langue de reconnaissance de texte. Ajoutez-en une dans Paramètres > Heure et langue.", "Windows has no text recognition language. Add one in Settings > Time & language.";
+    meaning: "Recherche par le sens", "Search by meaning";
+    meaning_off: "Désactivée. Entrée pour l’activer dans les réglages", "Off. Press Enter to turn it on in the settings";
+    meaning_wait: "Recherche par le sens…", "Searching by meaning…";
+    meaning_none: "Aucun document assez proche", "No document is close enough";
+    meaning_empty: "Aucun document n’est encore préparé", "No document has been prepared yet";
+    meaning_ready: "Documents préparés :", "Documents prepared:";
+    meaning_failed: "Le module de recherche par le sens ne répond pas. Réinstallez-le.", "The search by meaning module is not responding. Reinstall it.";
+    search_meaning: "Chercher par le sens", "Search by meaning";
+    set_meaning: "Permettre la recherche par le sens (« sens facture du garage »)", "Allow search by meaning (“meaning car repair bill”)";
+    set_meaning_help: "Dans les dossiers ci-dessus. Volt prépare les documents en arrière-plan, sur secteur seulement ; cela peut prendre des heures la première fois. Tout reste sur cet ordinateur. Demande le module séparé « volt-sense ».", "In the folders above. Volt prepares the documents in the background, only on mains power; this can take hours the first time. Everything stays on this computer. Needs the separate “volt-sense” module.";
+    set_meaning_missing: "Le module « volt-sense » n’est pas installé. Téléchargez-le sur la page des versions de Volt.", "The “volt-sense” module is not installed. Download it from the Volt releases page.";
+    one_moment: "Un instant…", "One moment…";
+    nothing_found: "Aucun résultat", "No results";
+    all_tools: "Toutes les extensions de Volt", "All Volt extensions";
+    timer_open: "tant que Volt est ouvert", "as long as Volt is open";
+    meaning_not_ready: "L’index des documents n’est pas encore prêt", "The document index is not ready yet";
+    meaning_kept: "Les données de la recherche par le sens n’ont pas pu être effacées. Détail :", "The search by meaning data could not be deleted. Details:";
+    tag_window: "Fenêtre", "Window";
+    tag_bookmark: "Favori", "Bookmark";
+    tag_game: "Jeu", "Game";
+    tag_setting: "Réglage", "Setting";
+    tag_run: "Exécuter", "Run";
+    tag_timer: "Minuteur", "Timer";
+    tag_tool: "Extension", "Extension";
+    open_address: "Ouvrir", "Open";
+    trash_hint: "Les fichiers seront supprimés définitivement", "The files will be permanently deleted";
+    stop_program: "Arrêter", "Stop";
+    running: "en cours", "running";
+    cancel_timer: "Annuler le minuteur", "Cancel the timer";
+    timer_left: "Reste", "Time left";
+    timer_done: "Minuteur :", "Timer:";
+    run_command: "Exécuter dans une invite de commandes", "Run in a command prompt";
+    connect_to: "Se connecter à", "Connect to";
+    set_volume: "Régler le son à", "Set the volume to";
+    volume_now: "Son actuel", "Current volume";
+    web_shortcut: "Recherche web", "Web search";
+    hints_app: "Entrée : ouvrir    Ctrl+Maj+Entrée : ouvrir en administrateur", "Enter: open    Ctrl+Shift+Enter: open as administrator";
+    hints_window: "Entrée : y aller    Ctrl+Suppr : fermer la fenêtre", "Enter: switch to it    Ctrl+Delete: close the window";
+    set_tools: "Extensions désactivées", "Disabled extensions";
+    set_tools_help: "Identifiants séparés par des virgules, comme « emoji, kill ». Tapez « ? » dans la barre pour voir toutes les extensions.", "Identifiers separated by commas, such as “emoji, kill”. Type “?” in the bar to see all extensions.";
+    set_tools_bad: "Extension inconnue :", "Unknown extension:";
+    set_quiet: "Ignorer le raccourci quand une appli est en plein écran", "Ignore the shortcut while an app is full screen";
     tag_paste: "Coller", "Paste";
     just_now: "À l’instant", "Just now";
     minutes: "min", "min";

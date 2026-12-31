@@ -19,7 +19,7 @@ Choix réversibles, tranchés sans demander, avec leur raison.
 | 13 | Crate `sandbox-probe`, jamais livrée. | Programme volontairement hostile, pour vérifier que le bac à sable retient bien ce qu'il doit retenir. |
 | 14 | Réglages ouverts par `Ctrl+K`. | `Ctrl+,` n'est pas accessible directement sur tous les claviers. |
 | 15 | `cargo-xwin` remplacé par `cargo clippy --target x86_64-pc-windows-msvc`. | `cargo-xwin` télécharge le SDK de Microsoft, dont la licence doit être acceptée par l'utilisateur. La vérification de types suffit localement ; l'édition des liens se fait en CI. |
-| 16 | Sept avis « non maintenu » acceptés un par un. | Aucune faille connue ni version de remplacement ; quatre ne concernent que Linux. Tout nouvel avis bloque la CI. |
+| 16 | Huit avis « non maintenu » acceptés un par un. | Aucune faille connue ni version de remplacement ; quatre ne concernent que Linux. Tout nouvel avis bloque la CI. |
 | 17 | Installateur Inno Setup, sans signature de code. | Présent sur les machines de GitHub, installation par utilisateur. Un certificat de signature est payant. |
 | 18 | Barre toujours présente, masquée par `DWMWA_CLOAK` quand elle est fermée. | Mesuré sur Windows : créer puis dessiner la fenêtre à chaque ouverture donne un p95 de 95 ms, au-delà des 50 ms demandées. |
 | 19 | Le service NTFS donne des numéros de dossiers, jamais les noms du journal. | Le journal garde des noms d'une époque où l'utilisateur n'y avait peut-être pas accès. Relire les dossiers coûte un peu plus, mais ne révèle rien. |
@@ -48,3 +48,11 @@ Choix réversibles, tranchés sans demander, avec leur raison.
 | 42 | Texte des images lu par le moteur OCR de Windows (`Windows.Media.Ocr`). | Local, déjà installé, langues de l'utilisateur, rien à livrer. Un moteur embarqué ajouterait des dizaines de Mo de modèles. Contrepartie : une langue sans module OCR n'est pas lue. |
 | 43 | Images lues après tous les autres documents, par défaut dans les dossiers choisis. | Une image demande environ une seconde. Aucun dossier n'est choisi au départ, et un réglage suffit pour s'en passer. |
 | 44 | La commande « ocr » lit l'image copiée plutôt que de capturer l'écran elle-même. | Windows sait déjà capturer une zone (`Windows+Maj+S`) : Volt n'a pas à lire l'écran. |
+| 45 | Extensions intégrées à Volt, appelées par un mot-clé, et non un magasin d'extensions. | Chacune est relue, traduite et sans réseau. Un magasin ferait exécuter du code inconnu avec les droits de l'utilisateur. |
+| 46 | « > commande » donne à `cmd.exe` ce que l'utilisateur a tapé, et rien d'autre. | C'est la seule ligne de commande libre de Volt. Aucun nom de fichier, favori ou texte copié ne peut y entrer. |
+| 47 | Mots de passe tirés du hasard de Windows, et copiés avec les marques qui les écartent des historiques. | Windows, Volt et les autres gestionnaires respectent ces marques. |
+| 48 | Une commande au nom long n'est trouvée que par des débuts de mots. | Des lettres éparses se trouvent toujours dans « Turn off the screen », qui passait devant « notes.txt ». |
+| 49 | Les favoris des navigateurs sont lus dès une recherche de trois lettres, au plus une fois par minute, et jamais enregistrés par Volt. | L'extension « bookmarks » se désactive dans les réglages. |
+| 50 | Recherche par le sens seulement quand l'utilisateur la demande, jamais à chaque frappe. | Le modèle occupe de la mémoire et du processeur : rien n'est chargé tant qu'on ne s'en sert pas. |
+| 51 | Une appli ou un fichier qui porte le nom tapé passe avant une recherche web, une adresse ou une extension, sauf si la saisie est un mot-clé seul ou commence par un signe. | La relecture a montré que « docker desktop » ouvrait un site au lieu de l'appli. |
+| 52 | Un minuteur montre la barre sans prendre le clavier. | Ce que l'utilisateur tape ailleurs ne doit pas arriver dans Volt. |

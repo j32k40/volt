@@ -30,6 +30,12 @@ pub fn around(text: &str, words: &[String]) -> Option<String> {
     Some(out)
 }
 
+/// Début d'un passage trouvé par son sens : aucun mot précis n'est à montrer.
+pub fn start_of(passage: &str) -> String {
+    let words: Vec<&str> = passage.split_whitespace().collect();
+    volt_core::text::shorten(&display_safe(&words.join(" ")), BEFORE + AFTER)
+}
+
 fn find_word(text: &str, words: &[String]) -> Option<usize> {
     // Replier un mot alloue de la mémoire : la plupart sont écartés avant, sur leur
     // première lettre, quand elle est sans accent des deux côtés.

@@ -194,6 +194,27 @@ impl ContentIndex {
         })
     }
 
+    /// Texte d'un document, s'il n'a pas changé depuis `stamp`.
+    pub fn text(&self, path: &[u8], stamp: Stamp) -> tantivy::Result<Option<String>> {
+        let f = self.fields;
+        let searcher = self.reader.searcher();
+        let query = TermQuery::new(
+            Term::from_field_bytes(f.path, path),
+            IndexRecordOption::Basic,
+        );
+        let found = searcher.search(&query, &TopDocs::with_limit(1).order_by_score())?;
+        let Some((_, at)) = found.first() else {
+            return Ok(None);
+        };
+        let doc: TantivyDocument = searcher.doc(*at)?;
+        let number = |field| doc.get_first(field).and_then(|v| v.as_u64());
+        if (number(f.modified), number(f.size)) != (Some(stamp.modified), Some(stamp.size)) {
+            return Ok(None);
+        }
+        let body = doc.get_first(f.body).and_then(|v| v.as_str());
+        Ok(Some(body.unwrap_or_default().to_owned()))
+    }
+
     /// Documents contenant tous les mots ; le dernier peut être incomplet.
     pub fn search(&self, query: &str, limit: usize) -> tantivy::Result<Vec<ContentHit>> {
         let words = self.words(query)?;

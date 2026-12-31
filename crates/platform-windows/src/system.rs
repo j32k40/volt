@@ -3,19 +3,21 @@
 use crate::{Error, Result, wide};
 use volt_core::commands::SystemCommand;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NOT_ALL_ASSIGNED, GetLastError, HANDLE, LUID,
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NOT_ALL_ASSIGNED, GetLastError, HANDLE, LPARAM, LUID,
+    WPARAM,
 };
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::Security::{
     AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
     SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
 };
+use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
 };
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS, SetSuspendState};
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
 use windows::Win32::System::Shutdown::{
@@ -25,6 +27,18 @@ use windows::Win32::System::Shutdown::{
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, OpenProcessToken, SetThreadPriority,
     THREAD_MODE_BACKGROUND_BEGIN, THREAD_PRIORITY_LOWEST,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_VOLUME_DOWN, VK_VOLUME_MUTE,
+    VK_VOLUME_UP,
+};
+use windows::Win32::UI::Shell::{
+    QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHERB_NOCONFIRMATION,
+    SHEmptyRecycleBinW, SHQUERYRBINFO, SHQueryRecycleBinW, SHQueryUserNotificationState,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    HWND_BROADCAST, MB_ICONINFORMATION, PostMessageW, SC_MONITORPOWER, SMTO_ABORTIFHUNG,
+    SendMessageTimeoutW, WM_SETTINGCHANGE, WM_SYSCOMMAND,
 };
 use windows::core::PCWSTR;
 
@@ -78,6 +92,38 @@ pub fn run(command: SystemCommand) -> Result<()> {
                 Err(Error::from_thread())
             }
         }
+        SystemCommand::Hibernate => {
+            enable_shutdown_privilege()?;
+            // SAFETY: appel sans pointeur ; la veille n'est pas forcée.
+            if unsafe { SetSuspendState(1, 0, 0) } != 0 {
+                Ok(())
+            } else {
+                Err(Error::from_thread())
+            }
+        }
+        SystemCommand::ScreenOff => {
+            // Le relâchement de la touche Entrée rallumerait aussitôt l'écran.
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            const OFF: isize = 2;
+            // SAFETY: appel sans pointeur.
+            unsafe {
+                PostMessageW(
+                    Some(HWND_BROADCAST),
+                    WM_SYSCOMMAND,
+                    WPARAM(SC_MONITORPOWER as usize),
+                    LPARAM(OFF),
+                )
+            }
+        }
+        SystemCommand::EmptyTrash => empty_trash(),
+        SystemCommand::OpenTrash => crate::shell::open_known("shell:RecycleBinFolder"),
+        SystemCommand::Mute => crate::input::press(VK_VOLUME_MUTE),
+        SystemCommand::VolumeUp => crate::input::press(VK_VOLUME_UP),
+        SystemCommand::VolumeDown => crate::input::press(VK_VOLUME_DOWN),
+        SystemCommand::PlayPause => crate::input::press(VK_MEDIA_PLAY_PAUSE),
+        SystemCommand::NextTrack => crate::input::press(VK_MEDIA_NEXT_TRACK),
+        SystemCommand::PreviousTrack => crate::input::press(VK_MEDIA_PREV_TRACK),
+        SystemCommand::DarkMode => set_dark_mode(!prefers_dark()),
         SystemCommand::SignOut => exit(EWX_LOGOFF),
         SystemCommand::Restart => {
             enable_shutdown_privilege()?;
@@ -88,6 +134,103 @@ pub fn run(command: SystemCommand) -> Result<()> {
             exit(EWX_SHUTDOWN)
         }
     }
+}
+
+/// La confirmation est à la charge de l'appelant.
+fn empty_trash() -> Result<()> {
+    let mut info = SHQUERYRBINFO {
+        cbSize: size_of::<SHQUERYRBINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` annonce sa taille et reste valide pendant l'appel ; sans dossier, toutes
+    // les corbeilles de l'utilisateur sont visées.
+    unsafe {
+        SHQueryRecycleBinW(None, &mut info)?;
+        // Windows répond par une erreur si elle est déjà vide.
+        if info.i64NumItems == 0 {
+            return Ok(());
+        }
+        SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION)
+    }
+}
+
+/// Change le thème de Windows et des applis, puis les prévient.
+fn set_dark_mode(dark: bool) -> Result<()> {
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")?;
+    let light = u32::from(!dark);
+    for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
+        let name = wide(name)?;
+        // SAFETY: chaînes terminées par un zéro ; `light` est un DWORD de la taille annoncée.
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                PCWSTR(key.as_ptr()),
+                PCWSTR(name.as_ptr()),
+                REG_DWORD.0,
+                Some((&raw const light).cast()),
+                size_of::<u32>() as u32,
+            )
+            .ok()?;
+        }
+    }
+    let what = wide("ImmersiveColorSet")?;
+    // SAFETY: la chaîne vit pendant l'appel, qui attend chaque appli au plus 100 ms.
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            WPARAM(0),
+            LPARAM(what.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            100,
+            None,
+        );
+    }
+    Ok(())
+}
+
+/// Vrai si un jeu, une vidéo ou une présentation occupe tout l'écran.
+pub fn is_full_screen() -> bool {
+    // SAFETY: appel sans argument.
+    let state = unsafe { SHQueryUserNotificationState() };
+    state.is_ok_and(|s| {
+        [
+            QUNS_BUSY,
+            QUNS_RUNNING_D3D_FULL_SCREEN,
+            QUNS_PRESENTATION_MODE,
+        ]
+        .contains(&s)
+    })
+}
+
+/// Son d'avertissement de Windows.
+pub fn beep() {
+    // SAFETY: appel sans pointeur.
+    let _ = unsafe { MessageBeep(MB_ICONINFORMATION) };
+}
+
+/// Dossier d'installation de Steam, s'il est installé.
+pub fn steam_folder() -> Option<String> {
+    let (key, name) = (wide(r"Software\Valve\Steam").ok()?, wide("SteamPath").ok()?);
+    let mut path = [0u16; 1024];
+    let mut size = size_of_val(&path) as u32;
+    // SAFETY: chaînes terminées par un zéro ; `size` donne la taille du tampon, et Windows
+    // termine lui-même le texte par un zéro.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(path.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+    }
+    let len = path.iter().position(|u| *u == 0)?;
+    Some(String::from_utf16_lossy(&path[..len]))
 }
 
 /// Sans EWX_FORCE : une appli avec du travail non enregistré peut s'y opposer.

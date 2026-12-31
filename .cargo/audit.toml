@@ -14,4 +14,6 @@ ignore = [
     "RUSTSEC-2026-0543", # chrono
     # Polices des PDF, lues par volt-extract.exe dans son bac à sable.
     "RUSTSEC-2026-0192", # ttf-parser
+    # Table de hachage de `tokenizers`, dans volt-sense.exe, lui aussi dans le bac à sable.
+    "RUSTSEC-2025-0057", # fxhash
 ]

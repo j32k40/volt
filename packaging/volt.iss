@@ -46,6 +46,8 @@ Filename: "{app}\volt.exe"; Parameters: "--uninstall"; Flags: waituntilterminate
 [UninstallDelete]
 ; Index, réglages et statistiques d'usage.
 Type: filesandordirs; Name: "{localappdata}\Volt"
+; Module de la recherche par le sens, installé à part.
+Type: filesandordirs; Name: "{app}\sense"
 
 [CustomMessages]
 fr.RemoveService=Le service d'indexation NTFS va d'abord être retiré. Windows demandera votre accord.%n%nDésinstaller Volt ?

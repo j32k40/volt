@@ -4,7 +4,7 @@
 //! liste affichée par le menu Démarrer lui-même.
 
 use crate::Result;
-use crate::shell::{ItemId, execute, take_string};
+use crate::shell::{ItemId, execute, execute_as_admin, take_string};
 use volt_core::apps::App;
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
@@ -48,6 +48,11 @@ pub fn list() -> Result<Vec<App>> {
 
 fn item(app: &App) -> Result<ItemId> {
     ItemId::parse(&format!("shell:AppsFolder\\{}", app.id))
+}
+
+/// Lance l'appli en demandant l'accord de l'administrateur.
+pub fn launch_as_admin(app: &App) -> Result<()> {
+    execute_as_admin(&item(app)?)
 }
 
 /// Lance l'appli par son identifiant d'objet, sans ligne de commande.

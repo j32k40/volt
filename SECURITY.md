@@ -13,7 +13,7 @@ Seule la dernière version publiée reçoit des corrections.
 - Jamais de droits d'administrateur, sauf pour installer ou retirer le service NTFS
   optionnel, avec l'accord demandé par Windows.
 - Les PDF, fichiers Office et images sont lus dans un processus isolé, sans réseau ni accès
-  à vos fichiers.
+  à vos fichiers. La recherche par le sens tourne dans un autre, avec les mêmes limites.
 - L'index est lisible par vous seul. Sur une clé USB en FAT ou exFAT, qui ne permet pas
   cette protection, aucun index n'est écrit et le contenu n'est pas indexé.
 
@@ -29,11 +29,12 @@ Seule la dernière version publiée reçoit des corrections.
 - **Les raccourcis de texte lisent les touches pressées** dans les autres applis, pour y
   reconnaître vos abréviations. Rien n'est enregistré, et rien n'est lu si vous n'en avez
   défini aucun.
+- **« > commande » exécute ce que vous tapez**, avec les droits de votre compte.
 - **Les programmes ne sont pas signés.** Windows peut afficher un avertissement.
   Vérifiez l'empreinte SHA-256 publiée avec chaque version :
 
   ```powershell
-  Get-FileHash .\volt-1.3.0-setup.exe
+  Get-FileHash .\volt-1.4.0-setup.exe
   ```
 
 Détails : [modèle de menace](docs/THREAT_MODEL.md).

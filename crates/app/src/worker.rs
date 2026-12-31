@@ -1,15 +1,19 @@
 //! Fils de travail. Celui de la recherche ne fait rien qui puisse le bloquer : les
 //! icônes, la liste des applis, les lancements et le contenu ont chacun le leur.
 
-use crate::content::{Content, Wanted};
+use crate::content::{Content, Meaning, Wanted};
+use crate::live::{self, Tools};
 use crate::names::Names;
+use crate::sense::Sense;
 use crate::storage::Storage;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use volt::engine::{Action, FILE_CANDIDATES, FileHit, IconKey, Item, Passage, Sources};
+use volt::engine::{
+    Action, FILE_CANDIDATES, FileHit, IconKey, Item, Live, MIN_MEANING, Passage, Running, Sources,
+};
 use volt_core::apps::App;
 use volt_core::config::Config;
 use volt_core::extraction::{Kind, MAX_DOCUMENT};
@@ -18,7 +22,8 @@ use volt_core::lang::Texts;
 use volt_core::usage::Usage;
 use volt_platform_windows::sandbox::{Extractor, Failure, Limits};
 use volt_platform_windows::{
-    Result, apps, clipboard, com::Com, icon, icon::Icon, input, shell, system, typing,
+    Result, apps, clipboard, com::Com, icon, icon::Icon, input, shell, sound, system, tasks,
+    typing, window::Window,
 };
 
 const ICON_SIZE: i32 = 56;
@@ -28,6 +33,11 @@ const APPS_MAX_AGE: Duration = Duration::from_secs(60);
 /// Une ou deux lettres se trouvent dans presque tous les documents.
 const MIN_CONTENT_QUERY: usize = 3;
 
+/// Une phrase n'est comprise qu'une fois finie : attendre une pause dans la frappe évite de
+/// calculer chaque lettre.
+const TYPING_PAUSE: Duration = Duration::from_millis(300);
+/// Le modèle reste chargé ce temps après une recherche par le sens.
+const KEEP_SENSE: Duration = Duration::from_secs(120);
 /// Attente au plus du texte d'une image copiée.
 const IMAGE_TIME: Duration = Duration::from_secs(20);
 
@@ -43,6 +53,9 @@ pub enum Request {
     /// Réponses des autres fils de travail.
     Apps(Vec<App>),
     Passages(u64, Vec<Passage>),
+    Live(u64, Live),
+    /// Ce minuteur arrive à son terme.
+    Rang(u64),
     Used(String),
     /// Texte que l'utilisateur vient de copier, dans n'importe quelle appli.
     Copied(String),
@@ -75,6 +88,8 @@ pub enum Reply {
     Failed(String),
     /// Message à montrer, sans erreur.
     Told(&'static str),
+    /// Fin d'un minuteur.
+    Rang(String),
 }
 
 /// Numéro de la dernière frappe : tout travail plus ancien est abandonné.
@@ -124,7 +139,8 @@ pub fn start(
         .content_index()
         .map(|index| {
             let data = storage.data().to_owned();
-            Content::start(data, index, storage.extractor(), (&config).into())
+            let sense = Sense::new(storage.sense(), storage.vectors());
+            Content::start(data, index, storage.extractor(), sense, (&config).into())
         })
         .transpose()?;
     let (tx, rx) = channel();
@@ -169,6 +185,66 @@ pub fn start(
             }
         })?
     };
+    let live = {
+        let (latest, answers) = (latest.clone(), tx.clone());
+        thread("volt-live", move |queries: Receiver<Query>| {
+            let mut tools = Tools::new();
+            for (n, text, disabled, texts) in queries {
+                if latest.is(n) {
+                    let found = tools.answer(&text, &disabled, texts);
+                    if found.done || !found.first.is_empty() || !found.more.is_empty() {
+                        let _ = answers.send(Request::Live(n, found));
+                    }
+                }
+            }
+        })?
+    };
+    let meaning = {
+        let (content, latest, answers) = (content.clone(), latest.clone(), tx.clone());
+        thread("volt-meaning", move |queries: Receiver<MeaningQuery>| {
+            let mut helper = None;
+            loop {
+                let next = match helper {
+                    None => queries.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    Some(_) => queries.recv_timeout(KEEP_SENSE),
+                };
+                let (mut n, mut text, texts) = match next {
+                    Ok(query) => query,
+                    Err(RecvTimeoutError::Timeout) => {
+                        // Rend la mémoire du modèle.
+                        helper = None;
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
+                // Seule la dernière saisie compte, une fois la frappe finie.
+                loop {
+                    std::thread::sleep(TYPING_PAUSE);
+                    match queries.try_iter().last() {
+                        Some(newer) => (n, text, _) = newer,
+                        None => break,
+                    }
+                }
+                if !latest.is(n) {
+                    continue;
+                }
+                let Some(content) = &content else {
+                    let _ = answers.send(Request::Live(n, live::meaning(Meaning::NotReady, texts)));
+                    continue;
+                };
+                if helper.is_none() {
+                    helper = content.start_sense();
+                }
+                let found = helper
+                    .as_mut()
+                    .map_or(Meaning::Broken, |h| content.meaning(&text, h));
+                if matches!(found, Meaning::Broken) {
+                    helper = None;
+                }
+                let _ = answers.send(Request::Live(n, live::meaning(found, texts)));
+            }
+        })?
+    };
     let usage = storage.usage();
     let mut worker = Worker {
         storage,
@@ -184,6 +260,11 @@ pub fn start(
         icons,
         shell,
         passages,
+        live,
+        meaning,
+        timers: Vec::new(),
+        alarms: HashMap::new(),
+        next_timer: 0,
         last: Search::default(),
         requests: tx.clone(),
         history: None,
@@ -219,6 +300,11 @@ fn thread<T: Send + 'static>(
     Ok(tx)
 }
 
+/// Saisie à soumettre aux extensions, avec celles que l'utilisateur refuse.
+type Query = (u64, String, Vec<String>, &'static Texts);
+
+type MeaningQuery = (u64, String, &'static Texts);
+
 struct Worker {
     storage: Storage,
     config: Config,
@@ -234,6 +320,12 @@ struct Worker {
     icons: Icons,
     shell: Sender<Errand>,
     passages: Sender<(u64, String)>,
+    live: Sender<Query>,
+    meaning: Sender<MeaningQuery>,
+    timers: Vec<Running>,
+    /// Les lâcher arrête le fil du minuteur.
+    alarms: HashMap<u64, Sender<()>>,
+    next_timer: u64,
     last: Search,
     requests: Sender<Request>,
     /// Historique du presse-papiers et son suivi, absents s'il est désactivé.
@@ -250,6 +342,9 @@ struct Search {
     text: String,
     files: Vec<FileHit>,
     passages: Vec<Passage>,
+    live: Live,
+    /// Même tirage tant que la saisie ne change pas.
+    seed: [u8; 32],
 }
 
 impl Worker {
@@ -268,6 +363,11 @@ impl Worker {
                 }
             }
             Request::Run(Action::ReadImage) => self.read_image(),
+            Request::Run(Action::Timer(seconds, label)) => self.start_timer(seconds, label),
+            Request::Run(Action::CancelTimer(id)) => {
+                self.timers.retain(|t| t.id != id);
+                self.alarms.remove(&id);
+            }
             Request::Run(action) => self.run(action),
             Request::Configure(config, texts) => self.configure(*config, texts),
             Request::Reread => self.names.reread(),
@@ -281,6 +381,21 @@ impl Worker {
                 if self.last.n == n {
                     self.last.passages = passages;
                     self.refine();
+                }
+            }
+            Request::Live(n, live) => {
+                if self.last.n == n {
+                    self.last.live = live;
+                    self.refine();
+                }
+            }
+            Request::Rang(id) => {
+                if let Some(at) = self.timers.iter().position(|t| t.id == id) {
+                    let timer = self.timers.remove(at);
+                    self.alarms.remove(&id);
+                    system::beep();
+                    let text = format!("{} {}", self.texts.timer_done, timer.label);
+                    (self.reply)(Reply::Rang(text));
                 }
             }
             Request::Used(id) => {
@@ -305,6 +420,33 @@ impl Worker {
                     self.refine();
                 }
             }
+        }
+    }
+
+    /// Chaque minuteur dort sur son propre fil. Il vérifie l'heure chaque minute : le temps
+    /// passé en veille compte aussi. Sans minuteur, rien ne se réveille.
+    fn start_timer(&mut self, seconds: u32, label: String) {
+        let id = self.next_timer;
+        self.next_timer += 1;
+        let requests = self.requests.clone();
+        let (alarm, cancelled) = channel::<()>();
+        let due = now() + u64::from(seconds);
+        let wait = move || {
+            while let Some(left @ 1..) = due.checked_sub(now()) {
+                let wait = Duration::from_secs(left.min(60));
+                if cancelled.recv_timeout(wait) == Err(RecvTimeoutError::Disconnected) {
+                    return;
+                }
+            }
+            let _ = requests.send(Request::Rang(id));
+        };
+        let thread = std::thread::Builder::new().name("volt-timer".into());
+        match thread.stack_size(64 << 10).spawn(wait) {
+            Ok(_) => {
+                self.timers.push(Running { id, label, due });
+                self.alarms.insert(id, alarm);
+            }
+            Err(e) => (self.reply)(Reply::Failed(e.to_string())),
         }
     }
 
@@ -334,6 +476,12 @@ impl Worker {
         };
         if let Err(why) = saved.and(applied) {
             (self.reply)(Reply::Failed(why));
+        }
+        if self.config.meaning
+            && !config.meaning
+            && let Some(Err(e)) = self.content.as_ref().map(Content::forget_meaning)
+        {
+            (self.reply)(Reply::Failed(format!("{} {e}", texts.meaning_kept)));
         }
         let texts_changed = config.text_shortcuts != self.config.text_shortcuts;
         self.config = config;
@@ -409,9 +557,22 @@ impl Worker {
             text,
             files,
             passages: Vec::new(),
+            live: Live::default(),
+            seed: seed(),
         };
         self.answer(false);
         let text = &self.last.text;
+        if !text.trim().is_empty() {
+            let disabled = self.config.disabled_tools.clone();
+            if let Some((tool, rest)) = volt_tools::called(text, &disabled)
+                && tool.id == "meaning"
+                && self.config.meaning
+                && rest.chars().count() >= MIN_MEANING
+            {
+                let _ = self.meaning.send((n, rest.to_owned(), self.texts));
+            }
+            let _ = self.live.send((n, text.clone(), disabled, self.texts));
+        }
         if text.trim().chars().count() >= MIN_CONTENT_QUERY {
             let _ = self.passages.send((n, text.clone()));
         }
@@ -430,7 +591,14 @@ impl Worker {
             text,
             files,
             passages,
+            live,
+            seed,
         } = &self.last;
+        let tools = volt_tools::Context {
+            lang: self.texts.lang,
+            now: jiff::Zoned::now(),
+            seed: *seed,
+        };
         let items = Sources {
             apps: &self.apps,
             config: &self.config,
@@ -438,6 +606,9 @@ impl Worker {
             files,
             passages,
             history: self.history.as_ref(),
+            live,
+            timers: &self.timers,
+            tools: &tools,
             texts: self.texts,
             now: now(),
         }
@@ -564,6 +735,15 @@ fn load_icon(key: &IconKey) -> Result<Icon> {
         IconKey::Program(path) => icon::of_program(path, ICON_SIZE),
         IconKey::Type(extension) => icon::of_type(extension),
         IconKey::Folder => icon::of_folder(),
+        IconKey::Emoji(emoji) => icon::of_emoji(emoji, 56),
+        IconKey::Color(color) => {
+            const SIDE: u32 = 28;
+            let [_, r, g, b] = color.to_be_bytes();
+            Ok(Icon {
+                size: SIDE,
+                rgba: [r, g, b, 255].repeat((SIDE * SIDE) as usize),
+            })
+        }
     }
 }
 
@@ -579,13 +759,37 @@ fn execute(action: &Action) -> Result<()> {
             input::paste()
         }
         Action::System(command) => system::run(*command),
+        Action::CopySecret(text) => clipboard::copy_secret(text),
+        Action::LaunchAsAdmin(app) => apps::launch_as_admin(app),
+        Action::OpenAsAdmin(path) => shell::open_path_as_admin(path),
+        Action::SettingsPage(target) => shell::open_settings_page(target),
+        Action::Switch(window) => {
+            tasks::switch_to(Window::from_raw(*window));
+            Ok(())
+        }
+        Action::CloseWindow(window) => tasks::close(Window::from_raw(*window)),
+        Action::Stop(program, pids) => tasks::stop(program, pids),
+        Action::Volume(level) => sound::set_volume(*level),
+        Action::Shell(command) => shell::run_typed_command(command),
+        Action::Ssh(host) => shell::open_ssh(host),
+        Action::Game(id) => shell::open_steam_game(*id),
         // Traitées par la barre ou par le fil de travail.
         Action::ReadImage
         | Action::Browse
         | Action::ClearHistory
         | Action::Settings
+        | Action::Fill(_)
+        | Action::Timer(..)
+        | Action::CancelTimer(_)
         | Action::Nothing => Ok(()),
     }
+}
+
+/// Hasard de Windows. Sans lui, un mot de passe serait devinable : mieux vaut s'arrêter.
+fn seed() -> [u8; 32] {
+    let mut seed = [0; 32];
+    getrandom::fill(&mut seed).expect("Windows ne donne plus de hasard");
+    seed
 }
 
 fn now() -> u64 {

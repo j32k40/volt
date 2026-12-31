@@ -94,6 +94,8 @@ export component Bar inherits Window {
     callback revealed(int);
     callback path-copied(int);
     callback forgotten(int);
+    callback elevated(int);
+    callback recalled;
     callback settings-requested;
     callback dismissed;
 
@@ -149,10 +151,16 @@ export component Bar inherits Window {
             focus-on-click: false;
             focus-on-tab-navigation: false;
             capture-key-pressed(event) => {
+                // Dans une barre vide, la flèche du haut rappelle la dernière saisie.
+                if (event.text == Key.UpArrow && input.text == "") { root.recalled(); return accept; }
                 if (event.text == Key.UpArrow || event.text == Key.Backtab) { root.move(-1); return accept; }
                 if (event.text == Key.DownArrow || event.text == Key.Tab) { root.move(1); return accept; }
                 // Une touche maintenue ne valide qu'une fois : sinon elle confirmerait l'arrêt.
                 if (event.text == Key.Return && event.repeat) { return accept; }
+                if (event.text == Key.Return && event.modifiers.control && event.modifiers.shift) {
+                    root.elevated(root.current);
+                    return accept;
+                }
                 if (event.text == Key.Return && event.modifiers.control) { root.revealed(root.current); return accept; }
                 if (event.text == Key.Return) { root.activated(root.current); return accept; }
                 if ((event.text == "c" || event.text == "C") && event.modifiers.control && event.modifiers.shift) {

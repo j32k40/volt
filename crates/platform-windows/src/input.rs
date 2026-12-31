@@ -49,6 +49,11 @@ pub(crate) fn chord(keys: &[VIRTUAL_KEY]) -> Vec<INPUT> {
     down.chain(up).collect()
 }
 
+/// Presse puis relâche une touche.
+pub(crate) fn press(key: VIRTUAL_KEY) -> Result<()> {
+    send(&chord(&[key]))
+}
+
 /// Vrai si une touche qui change le sens des autres est tenue.
 fn modifier_is_held() -> bool {
     [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]

@@ -3,8 +3,9 @@
 [SPEC.md](SPEC.md) reste la référence : ses règles d'architecture, de sécurité,
 de performance et de méthode valent pour toutes les versions. Cette feuille de
 route remplace son « hors périmètre » uniquement pour l'historique du
-presse-papiers (v1.2) et l'OCR (v1.3). IA, comptes, synchronisation et magasin
-d'extensions restent hors périmètre.
+presse-papiers (v1.2), l'OCR (v1.3) et la recherche par le sens (v1.4). Le reste
+de l'IA, les comptes, la synchronisation et le magasin d'extensions restent hors
+périmètre.
 
 Les versions s'enchaînent sans accord intermédiaire, dans l'ordre ci-dessous.
 
@@ -36,6 +37,18 @@ de fin.
 - Reconnaissance du texte des images et des captures d'écran.
 - Traitement entièrement local, sans connexion réseau.
 
+### v1.4 : recherche par le sens
+
+Ajoutée le 31 décembre 2026 à la demande de l'utilisateur. Elle remplace le « hors périmètre »
+de l'IA pour cette fonction seulement.
+
+- Trouver un document par son idée, même sans ses mots.
+- Traitement entièrement local, sans connexion réseau, facultatif.
+- Conception : [CONCEPTION-1.4.md](CONCEPTION-1.4.md).
+
+Avec elle, à la demande de l'utilisateur : une trentaine d'extensions intégrées, inspirées de
+Flow Launcher.
+
 ## Conditions de passage à la version suivante
 
 Toutes sont obligatoires :
@@ -59,3 +72,4 @@ construite sur une base cassée.
 | v1.1 | publiée (1.1.0) |
 | v1.2 | publiée (1.2.0) |
 | v1.3 | publiée (1.3.0) |
+| v1.4 | publiée (1.4.0) |

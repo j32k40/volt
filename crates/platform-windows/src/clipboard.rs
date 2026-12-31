@@ -107,6 +107,17 @@ pub fn copy(text: &[u8]) -> Result<()> {
     put(&[(u32::from(CF_UNICODETEXT.0), &units)])
 }
 
+/// Copie un mot de passe : ni Windows ni les historiques qui respectent ces marques ne le
+/// retiennent.
+pub fn copy_secret(text: &str) -> Result<()> {
+    let text = wide(text)?;
+    let mut contents: Vec<(u32, &[u16])> = vec![(u32::from(CF_UNICODETEXT.0), &text)];
+    for mark in KEEP_OUT.iter().chain([&MAY_KEEP]) {
+        contents.push((format(mark)?, &[0, 0]));
+    }
+    put(&contents)
+}
+
 /// Remplace le contenu du presse-papiers par ces formats.
 fn put(contents: &[(u32, &[u16])]) -> Result<()> {
     let open = Clipboard::open(None)?;

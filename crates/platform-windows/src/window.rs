@@ -142,6 +142,13 @@ impl Window {
         self.focus()
     }
 
+    /// Montre la fenêtre sans prendre le clavier à l'appli en cours.
+    pub fn reveal_quietly(self) {
+        let _ = self.cloak(false);
+        // SAFETY: appel sans pointeur, identifiant vérifié par Windows.
+        let _ = unsafe { ShowWindow(self.hwnd(), SW_SHOWNOACTIVATE) };
+    }
+
     pub fn is_visible(self) -> bool {
         // SAFETY: appels sans pointeur, identifiant vérifié par Windows.
         let shown = unsafe {
