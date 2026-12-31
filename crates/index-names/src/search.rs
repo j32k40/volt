@@ -5,6 +5,7 @@ use memchr::memmem::Finder;
 use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Assez petit pour qu'une annulation prenne effet en bien moins d'une
 /// milliseconde.
@@ -36,8 +37,11 @@ impl NameIndex {
         words.sort_by_key(|w| Reverse(w.len()));
         let first = Finder::new(words[0]);
         let others: Vec<Finder> = words[1..].iter().map(Finder::new).collect();
+        let beginning = format!("\0{whole}");
         let scan = Scan {
             index: self,
+            beginning: Finder::new(&beginning),
+            floor: AtomicU32::new(0),
             whole: whole.as_bytes(),
             first,
             others,
@@ -62,6 +66,10 @@ impl NameIndex {
 struct Scan<'a> {
     index: &'a NameIndex,
     whole: &'a [u8],
+    /// Un nom qui commence par toute la saisie, avec le séparateur qui le précède.
+    beginning: Finder<'a>,
+    /// Score que `limit` noms atteignent déjà : en dessous, aucun ne sera gardé.
+    floor: AtomicU32,
     first: Finder<'a>,
     others: Vec<Finder<'a>>,
     limit: usize,
@@ -75,7 +83,16 @@ impl Scan<'_> {
         let mut best: BinaryHeap<Reverse<(u32, Reverse<Id>)>> = BinaryHeap::new();
         let mut record = from;
         let mut pos = ix.folded_at[from] as usize;
-        while let Some(found) = self.first.find(&ix.folded[pos..end]) {
+        loop {
+            // Assez de noms commencent par la saisie : ne chercher que ceux-là évite de
+            // s'arrêter sur presque chaque nom pour une seule lettre.
+            let floor = self.floor.load(Ordering::Relaxed);
+            let found = if floor >= BEGINS && pos > 0 {
+                self.beginning.find(&ix.folded[pos - 1..end])
+            } else {
+                self.first.find(&ix.folded[pos..end])
+            };
+            let Some(found) = found else { break };
             let at = pos + found;
             record = self.record_at(record, to, at);
             pos = ix.folded_end(record);
@@ -87,11 +104,19 @@ impl Scan<'_> {
                 let full = best.len() == self.limit;
                 // Remonter les parents coûte cher : seulement pour un candidat
                 // qui entrerait vraiment dans la liste.
-                if (!full || best.peek().is_some_and(|w| key > w.0)) && ix.is_reachable(id) {
+                if key.0 >= floor
+                    && (!full || best.peek().is_some_and(|w| key > w.0))
+                    && ix.is_reachable(id)
+                {
                     if full {
                         best.pop();
                     }
                     best.push(Reverse(key));
+                    if best.len() == self.limit
+                        && let Some(Reverse(worst)) = best.peek()
+                    {
+                        self.floor.fetch_max(worst.0, Ordering::Relaxed);
+                    }
                 }
             }
             if pos >= end {
@@ -115,6 +140,9 @@ impl Scan<'_> {
         low + starts[low..high].partition_point(|s| *s as usize <= at) - 1
     }
 }
+
+/// Plus petit score possible d'un nom qui commence par la saisie.
+const BEGINS: u32 = 3000;
 
 /// Nom exact, puis début de nom, puis début de mot, puis reste ; à égalité, le
 /// nom le plus court d'abord.

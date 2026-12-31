@@ -372,8 +372,11 @@ impl State {
         if let Ok(s) = screen_at_cursor() {
             let x = s.x + (s.width - (BAR_WIDTH * s.scale) as i32) / 2;
             let y = s.y + s.height / 5;
-            bar.window()
-                .set_position(slint::PhysicalPosition::new(x, y));
+            let at = slint::PhysicalPosition::new(x, y);
+            // Redonner la même position ferait redessiner toute la barre.
+            if bar.window().position() != at {
+                bar.window().set_position(at);
+            }
             // Sur un petit écran ou à forte échelle, moins de lignes plutôt qu'une barre
             // coupée par le bas.
             let room = (s.y + s.height - y) as f32 / s.scale - AROUND_ROWS;

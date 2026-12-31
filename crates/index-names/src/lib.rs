@@ -50,11 +50,11 @@ pub struct NameIndex {
     live: usize,
 }
 
-/// Agrandit par huitièmes. Par défaut, un `Vec` double : un seul fichier créé après
+/// Agrandit par trente-deuxièmes. Par défaut, un `Vec` double : un seul fichier créé après
 /// le chargement d'un gros index en doublerait la mémoire.
 fn make_room<T>(v: &mut Vec<T>, extra: usize) {
     if v.capacity() - v.len() < extra {
-        v.reserve_exact(extra.max(v.len() / 8).max(1024));
+        v.reserve_exact(extra.max(v.len() / 32).max(1024));
     }
 }
 
@@ -76,6 +76,29 @@ impl std::error::Error for IndexFull {}
 impl NameIndex {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Prévoit la place de près de deux millions de noms dans la table de recherche, en
+    /// 10 Mo : l'agrandir en route bloquerait les recherches jusqu'à 0,4 s.
+    pub fn expect_many(&mut self) {
+        const MANY: usize = (1 << 21) / 8 * 7;
+        let Self {
+            lookup,
+            entry_parent,
+            entry_record,
+            original_at,
+            original,
+            ..
+        } = self;
+        let hasher = |id: &u32| {
+            let record = entry_record[*id as usize] as usize;
+            let end = original_at
+                .get(record + 1)
+                .map_or(original.len(), |e| *e as usize);
+            let name = &original[original_at[record] as usize..end];
+            hash(entry_parent[*id as usize] & !DIR_BIT, name)
+        };
+        lookup.reserve(MANY.saturating_sub(lookup.len()), hasher);
     }
 
     /// Nombre d'entrées présentes.
@@ -133,25 +156,6 @@ impl NameIndex {
             .collect()
     }
 
-    /// Recopie au plus `at_most` entrées de `other`, à la suite de celles déjà copiées
-    /// dans `copied`, vide au départ. `true` s'il en reste. `other` doit venir d'un
-    /// parcours : chaque parent y précède son contenu.
-    pub fn copy_from(
-        &mut self,
-        other: &Self,
-        copied: &mut Vec<Id>,
-        at_most: usize,
-    ) -> Result<bool, IndexFull> {
-        let end = other.entry_parent.len().min(copied.len() + at_most);
-        for id in copied.len()..end {
-            let parent = other.parent_raw(id as Id);
-            let parent = copied.get(parent as usize).copied();
-            let name = other.original_name(other.entry_record[id]);
-            copied.push(self.insert(parent, name, other.is_dir(id as Id))?);
-        }
-        Ok(end < other.entry_parent.len())
-    }
-
     /// Retire une entrée. Le contenu d'un dossier retiré devient introuvable.
     pub fn remove(&mut self, id: Id) {
         if !self.exists(id) {
@@ -163,20 +167,30 @@ impl NameIndex {
         self.live -= 1;
     }
 
-    /// Retire une entrée et tout ce qu'elle contient. Demande un parcours de l'index
-    /// si c'est un dossier qui n'est pas vide.
+    /// Retire une entrée et tout ce qu'elle contient.
     pub fn remove_tree(&mut self, id: Id) {
-        for inside in self.inside(id) {
-            self.remove(inside);
-        }
         self.remove(id);
+        for orphan in self.orphans(&[id]) {
+            self.remove(orphan);
+        }
     }
 
-    /// Tout ce qui se trouve sous `id`, à toute profondeur.
-    fn inside(&self, id: Id) -> Vec<Id> {
-        let is_child =
-            |(at, parent): (usize, &u32)| parent & !DIR_BIT == id && self.entry_record[at] != NONE;
-        if !self.is_dir(id) || !self.entry_parent.iter().enumerate().any(is_child) {
+    /// Entrées devenues introuvables parce que l'un de ces dossiers a été retiré. À
+    /// chercher une fois pour plusieurs retraits : l'index est parcouru en entier.
+    pub fn orphans(&self, removed: &[Id]) -> Vec<Id> {
+        let mut gone = vec![0u64; self.entry_parent.len().div_ceil(64)];
+        for id in removed {
+            if let Some(bits) = gone.get_mut(*id as usize / 64) {
+                *bits |= 1 << (id % 64);
+            }
+        }
+        let was_inside = |(at, parent): (usize, &u32)| {
+            let parent = parent & !DIR_BIT;
+            let bits = gone.get(parent as usize / 64).copied().unwrap_or(0);
+            bits & (1 << (parent % 64)) != 0 && self.entry_record[at] != NONE
+        };
+        // Souvent, le dossier était vide.
+        if !self.entry_parent.iter().enumerate().any(was_inside) {
             return Vec::new();
         }
         // Chaque entrée n'est classée qu'une fois : remonter s'arrête à la première
@@ -184,18 +198,20 @@ impl NameIndex {
         #[derive(Clone, Copy, PartialEq)]
         enum Place {
             Unknown,
-            Inside,
-            Outside,
+            Found,
+            Lost,
         }
         let mut places = vec![Place::Unknown; self.entry_parent.len()];
-        places[id as usize] = Place::Inside;
         let mut chain = Vec::new();
         let mut out = Vec::new();
         for entry in 0..self.entry_parent.len() as u32 {
             let mut at = entry;
             let place = loop {
-                if at == ROOT || chain.len() >= MAX_DEPTH {
-                    break Place::Outside;
+                if at == ROOT {
+                    break Place::Found;
+                }
+                if chain.len() >= MAX_DEPTH || !self.exists(at) {
+                    break Place::Lost;
                 }
                 match places[at as usize] {
                     Place::Unknown => {
@@ -207,7 +223,7 @@ impl NameIndex {
             };
             for at in chain.drain(..) {
                 places[at as usize] = place;
-                if place == Place::Inside && self.exists(at) {
+                if place == Place::Lost {
                     out.push(at);
                 }
             }
@@ -357,6 +373,11 @@ impl NameIndex {
         self.entry_record
             .get(id as usize)
             .is_some_and(|r| *r != NONE)
+    }
+
+    /// Dossier qui contient l'entrée, ou `None` pour un disque.
+    fn parent(&self, id: Id) -> Option<Id> {
+        Some(self.parent_raw(id)).filter(|p| *p != ROOT)
     }
 
     fn parent_raw(&self, id: Id) -> u32 {

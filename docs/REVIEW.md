@@ -99,3 +99,22 @@ privilèges, évasion du bac à sable ni interblocage trouvés.
 | T9 | info | `LoadLibrary` sans chemin non couvert par `/DEPENDENTLOADFLAG` | corrigé (1.1) |
 | T10 | info | limite de 256 Mo décompressés : Office seulement, pas PDF | modèle de menace précisé |
 | T11 | info | empreintes publiées au même endroit que les fichiers | accepté : une attestation publierait l'identité du dépôt dans un registre permanent |
+
+# Relecture des performances, sur la v1.0.0
+
+Un relecteur indépendant, avec prototypes et mesures sous Linux. « Avant → après » : mesuré
+de nouveau ici, sur le code retenu.
+
+| N° | Constat | État |
+| --- | --- | --- |
+| P1 | relire les disques remplit un second index, invisible jusqu'à la fin | corrigé (1.1) : relecture dans l'index en service |
+| P2 | contenu : un début commun à des milliers de mots (« mot ») | corrigé (1.1) : p95 61 à 64 → 4 à 6 ms |
+| P3 | première lettre tapée, cachée par la moyenne du banc | corrigé (1.1) : p95 10 à 13 → 6 à 8 ms ; mesurée à part |
+| P4 | contenu enregistré tous les 200 documents | corrigé (1.1) : après 1 s, puis de plus en plus rarement |
+| P5 | 72 octets par nom, dont 30 évitables | reporté : objectif tenu, et le format du fichier changerait |
+| P6 | lire l'écran pour mesurer peut ajouter une image à la mesure | étalonnage ajouté (1.1), seuil et mesure d'origine inchangés |
+| P7 | un seul fichier créé agrandit l'index d'un huitième | corrigé (1.1) : 7,7 → 1,9 Mo pour un million de noms |
+| P8 | effacer une arborescence parcourt l'index une fois par dossier | corrigé (1.1) : une fois par lot |
+| P9 | contenu : chaque fichier est ouvert pour lire sa date | écarté : la date du listage peut être en retard, un document modifié serait manqué |
+| P10 | lignes de résultats recréées à chaque réponse | écarté : environ 1 ms, pour plus de code |
+| P11 | position redonnée à chaque ouverture | corrigé (1.1) |

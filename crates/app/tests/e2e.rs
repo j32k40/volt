@@ -311,22 +311,51 @@ fn the_real_app_from_end_to_end() {
 }
 
 fn measure_opening(bar: Window, hotkey: Hotkey, when: &str) {
-    let mut times = Vec::new();
-    for _ in 0..100 {
+    let (mut painted, mut shown) = (Vec::new(), Vec::new());
+    for n in 0..200 {
         std::thread::sleep(Duration::from_millis(60));
         let start = Instant::now();
         testing::press_hotkey(hotkey).unwrap();
-        // Mesure ce que voit l'utilisateur : la couleur réellement à l'écran.
-        wait("barre affichée", LIMIT, || is_painted(bar).then_some(()));
-        times.push(start.elapsed());
+        // Une fois sur deux, sans lire l'écran : la lecture elle-même peut attendre
+        // l'image suivante, et s'ajouter au résultat.
+        if n % 2 == 0 {
+            // Mesure ce que voit l'utilisateur : la couleur réellement à l'écran.
+            wait("barre affichée", LIMIT, || is_painted(bar).then_some(()));
+            painted.push(start.elapsed());
+        } else {
+            wait("barre démasquée", LIMIT, || {
+                bar.is_visible().then_some(())
+            });
+            shown.push(start.elapsed());
+        }
         wait("focus", LIMIT, || bar.has_focus().then_some(()));
         close(bar);
     }
+    report(&format!("raccourci → barre visible, {when}"), painted);
+    report(&format!("raccourci → fenêtre démasquée, {when}"), shown);
+
+    testing::press_hotkey(hotkey).unwrap();
+    wait_until_open(bar);
+    std::thread::sleep(Duration::from_millis(500));
+    let read = |_| {
+        std::thread::sleep(Duration::from_micros(500));
+        let start = Instant::now();
+        bar.pixel_on_screen(300, 50).unwrap();
+        start.elapsed()
+    };
+    report(
+        "lecture d'un pixel, écran immobile",
+        (0..100).map(read).collect(),
+    );
+    close(bar);
+}
+
+fn report(what: &str, mut times: Vec<Duration>) {
     times.sort();
     // Rang d'un centile : 95 mesures sur 100 sont inférieures ou égales au p95.
-    let ms = |rank: usize| times[rank - 1].as_secs_f64() * 1e3;
+    let ms = |percent: usize| times[(times.len() * percent).div_ceil(100) - 1].as_secs_f64() * 1e3;
     println!(
-        "MESURE raccourci → barre visible, {when} : p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms ({} mesures)",
+        "MESURE {what} : p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms ({} mesures)",
         ms(50),
         ms(95),
         ms(100),

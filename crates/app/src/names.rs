@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use volt::engine::FileHit;
 use volt_core::files::Change;
 use volt_core::volume::{Position, Request};
-use volt_index_names::scan::{commit, prepare, refresh, scan};
+use volt_index_names::scan::{
+    Seen, commit, forget_orphans, forget_unseen, prepare, refresh, scan_shared,
+};
 use volt_index_names::{IndexFull, NameIndex, volume};
 use volt_platform_windows::drives::{self, Event, Watch, Watcher};
 use volt_platform_windows::ntfs::Root;
@@ -125,7 +127,8 @@ struct Following {
     /// Fin de la dernière relecture, et délai avant la suivante.
     last: Instant,
     pause: Duration,
-    /// Changements reçus pendant une relecture, à appliquer aussi à son résultat.
+    /// Changements reçus pendant une relecture. Appliqués aussitôt, ils le sont de nouveau
+    /// à la fin : un dossier a pu être lu juste avant de changer.
     replay: Option<Vec<Change>>,
 }
 
@@ -147,8 +150,8 @@ const READERS: usize = 8;
 
 /// Ajoute à l'index tout ce que contient `root`. Le processeur reste d'abord aux autres
 /// fils : la barre doit répondre pendant ce temps.
-fn read(index: &mut NameIndex, root: &Path) -> Result<(), IndexFull> {
-    scan(index, root, READERS, &system::yield_processor)
+fn read(index: &RwLock<NameIndex>, root: &Path, seen: &mut Seen) -> Result<(), IndexFull> {
+    scan_shared(index, root, READERS, &system::yield_processor, seen)
 }
 
 impl Service {
@@ -225,6 +228,10 @@ impl Service {
                     None => {}
                 }
                 self.apply(changes);
+                // Changerait les identifiants que la relecture en cours utilise.
+                if now.replay.is_none() {
+                    self.compact();
+                }
             }
             Message::Drive(_, Event::Overflow) => {
                 self.waiting.dropping.store(false, Ordering::SeqCst);
@@ -314,10 +321,9 @@ impl Service {
     /// trouvés sans attendre la lecture de tous les disques.
     fn start_with_the_profile(&self) {
         if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
-            let mut index = NameIndex::new();
-            if read(&mut index, &profile).is_ok() {
-                self.replace(index);
-            }
+            self.write().expect_many();
+            // Index plein : la relecture qui suit gardera ce qui tient.
+            let _ = read(&self.index, &profile, &mut Seen::new(&self.index, &profile));
         }
     }
 
@@ -346,12 +352,15 @@ impl Service {
         }
         if !folders.is_empty() {
             self.apply(refresh(&self.index, &folders));
+            self.compact();
             self.save(&positions);
         }
         Ok(())
     }
 
-    /// Relit tout sur un autre fil, en continuant à suivre les changements.
+    /// Relit tout sur un autre fil, en continuant à suivre les changements. L'index reste
+    /// en service : ce qui est lu est trouvé aussitôt, et ce qui n'a pas été revu n'est
+    /// retiré qu'à la fin.
     fn rescan(&self, now: &mut Following) {
         // Les pertes déjà signalées sont couvertes par cette relecture.
         let start = Instant::now();
@@ -365,11 +374,11 @@ impl Service {
         self.watch_new(&mut now.watchers);
         let drives: Vec<PathBuf> = now.watchers.keys().cloned().collect();
         let read = std::thread::scope(|s| {
-            let tx = self.tx.clone();
+            let (tx, index) = (self.tx.clone(), &*self.index);
             let reading = s.spawn(move || {
                 // Envoyé même si la lecture plante : l'attente ci-dessous finit toujours.
                 let _done = Finally(|| drop(tx.send(Message::Done)));
-                read_all(&drives)
+                read_all(index, &drives)
             });
             loop {
                 match self.rx.recv() {
@@ -384,22 +393,35 @@ impl Service {
         if now.reread.take().is_some() {
             self.lost_changes(now);
         }
-        // Lecture interrompue par une erreur interne : l'index actuel reste en service.
-        let Ok((mut index, positions)) = read else {
-            return;
-        };
-        for change in replay {
-            // Index plein : ce nom manquera.
-            let _ = commit(&mut index, prepare(change));
+        // Lecture interrompue par une erreur interne : rien n'est retiré.
+        if let Ok((seen, positions)) = read {
+            for seen in seen {
+                forget_unseen(&self.index, &seen);
+            }
+            self.forget_missing(&now.watchers.keys().cloned().collect::<Vec<_>>());
+            self.apply(replay);
+            self.compact();
+            self.save(&positions);
         }
-        index.shrink();
-        self.replace(index);
-        self.save(&positions);
     }
 
     /// Ajoute les disques apparus, retire ceux qui ont disparu.
     fn look_at_drives(&self, watchers: &mut Watchers) {
         let present = drives::local();
+        watchers.retain(|drive, _| present.contains(drive));
+        self.forget_missing(&present);
+        for drive in self.watch_new(watchers) {
+            // Retour après une erreur : ce qui était connu sert jusqu'à la fin.
+            let mut seen = Seen::new(&self.index, &drive);
+            if read(&self.index, &drive, &mut seen).is_ok() {
+                forget_unseen(&self.index, &seen);
+            }
+        }
+        self.compact();
+    }
+
+    /// Oublie les disques qui ne sont pas dans cette liste.
+    fn forget_missing(&self, present: &[PathBuf]) {
         let known = {
             let index = self.index.read().unwrap_or_else(|e| e.into_inner());
             index.roots()
@@ -407,36 +429,29 @@ impl Service {
         for root in known {
             let drive = PathBuf::from(format!("{}\\", String::from_utf8_lossy(&root)));
             if !present.contains(&drive) {
-                watchers.remove(&drive);
                 self.apply(vec![Change::Removed(drive)]);
             }
-        }
-        for drive in self.watch_new(watchers) {
-            // Lu à part : la recherche continue pendant ce temps.
-            let mut found = NameIndex::new();
-            if read(&mut found, &drive).is_err() {
-                continue;
-            }
-            // Retour après une erreur : ce qui était connu est remplacé.
-            self.apply(vec![Change::Removed(drive)]);
-            let mut copied = Vec::new();
-            // Par lots : une recherche n'attend jamais longtemps le verrou.
-            while let Ok(true) = self.write().copy_from(&found, &mut copied, 5_000) {}
         }
     }
 
     fn apply(&self, changes: Vec<Change>) {
+        let mut removed = Vec::new();
         for change in changes {
             let ready = prepare(change);
             // Verrou pris par changement : une recherche n'attend jamais longtemps.
             // Index plein : ce nom manquera.
-            let _ = commit(&mut self.write(), ready);
+            let _ = commit(&mut self.write(), ready, &mut removed);
         }
+        forget_orphans(&self.index, &removed);
+    }
+
+    /// Rend la place des noms retirés, s'il y en a beaucoup.
+    fn compact(&self) {
         let compacted = {
             let index = self.index.read().unwrap_or_else(|e| e.into_inner());
             index.is_fragmented().then(|| index.compact())
         };
-        // Seul ce fil modifie l'index : rien n'a changé depuis la lecture.
+        // Seul ce fil modifie l'index en ce moment : rien n'a changé depuis la lecture.
         if let Some(index) = compacted {
             self.replace(index);
         }
@@ -498,10 +513,10 @@ impl<F: Fn()> Drop for Finally<F> {
 }
 
 /// Liste d'un disque par le service NTFS, s'il est installé.
-fn ask_list(index: &mut NameIndex, drive: u8) -> io::Result<Position> {
+fn ask_list(index: &RwLock<NameIndex>, drive: u8, seen: &mut Seen) -> io::Result<Position> {
     let mut pipe = service::connect()?;
     Request::List { drive }.write(&mut pipe)?;
-    let position = volume::list(index, drive, &mut pipe)?;
+    let position = volume::list(index, drive, &mut pipe, seen)?;
     // NTFS ne donne qu'un nom par fichier. Or les programmes de Windows en ont
     // souvent deux, l'un dans WinSxS et l'autre, le seul utile, dans ces dossiers.
     if let Some(windows) = std::env::var_os("SystemRoot").map(PathBuf::from) {
@@ -513,31 +528,36 @@ fn ask_list(index: &mut NameIndex, drive: u8) -> io::Result<Position> {
             let dir = dir.to_string_lossy();
             let dir = dir.strip_prefix(r"\\?\").unwrap_or(&dir);
             if dir.as_bytes().first() == Some(&drive) {
-                read(index, Path::new(dir)).map_err(io::Error::other)?;
+                read(index, Path::new(dir), seen).map_err(io::Error::other)?;
             }
         }
     }
     Ok(position)
 }
 
-/// Tous les noms de ces disques, et la position du journal de ceux que le service NTFS
-/// a listés.
-fn read_all(drives: &[PathBuf]) -> (NameIndex, Positions) {
-    let mut index = NameIndex::new();
+/// Lit tous les noms de ces disques. Renvoie ce qui a été revu sur chaque disque lu en
+/// entier, et la position du journal de ceux que le service NTFS a listés.
+fn read_all(index: &RwLock<NameIndex>, drives: &[PathBuf]) -> (Vec<Seen>, Positions) {
+    let mut done = Vec::new();
     let mut positions = Positions::new();
     for drive in drives {
+        let mut seen = Seen::new(index, drive);
         if let Some(letter) = letter(drive)
-            && let Ok(position) = ask_list(&mut index, letter)
+            && let Ok(position) = ask_list(index, letter, &mut seen)
         {
             positions.insert(letter, position);
+            done.push(seen);
             continue;
         }
+        // Une liste interrompue ne prouve rien.
+        let mut seen = Seen::new(index, drive);
         // Index plein (plus de 2 milliards de noms) : on garde ce qui tient.
-        if read(&mut index, drive).is_err() {
+        if read(index, drive, &mut seen).is_err() {
             break;
         }
+        done.push(seen);
     }
-    (index, positions)
+    (done, positions)
 }
 
 /// Si le service est installé mais n'a pas encore démarré, lui laisse un peu de temps :

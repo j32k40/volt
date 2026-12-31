@@ -102,6 +102,17 @@ fn names(count: usize) {
         }
     }
     report_line("frappe → résultats", times);
+
+    // La première lettre est la plus lente : presque tous les noms la contiennent.
+    let mut times = Vec::new();
+    for _ in 0..20 {
+        for query in ["e", "t", "s", "a", "r"] {
+            let start = Instant::now();
+            std::hint::black_box(index.search(query, 50, &|| false));
+            times.push(start.elapsed());
+        }
+    }
+    report_line("première lettre → résultats", times);
 }
 
 fn content(count: usize) {
@@ -144,4 +155,15 @@ fn content(count: usize) {
         }
     }
     report_line("recherche de contenu", times);
+
+    // Des dizaines de milliers de mots différents commencent par « mot ».
+    let mut times = Vec::new();
+    for _ in 0..20 {
+        for query in ["mot", "rapport mot"] {
+            let start = Instant::now();
+            std::hint::black_box(index.search(query, 20).expect("recherche"));
+            times.push(start.elapsed());
+        }
+    }
+    report_line("contenu, début de mot très courant", times);
 }

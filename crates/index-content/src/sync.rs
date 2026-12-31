@@ -6,12 +6,16 @@ use std::collections::HashSet;
 use std::fs::{self, Metadata};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use volt_core::extraction::{Extracted, Kind, Unavailable};
 use volt_core::files::Change;
 
-/// Enregistre régulièrement : une interruption ne perd que le dernier lot.
-const BATCH: usize = 200;
+/// Enregistre régulièrement : les premiers documents sont trouvables aussitôt, et une
+/// interruption ne perd que le dernier lot. Chaque enregistrement coûte environ 0,1 s : ils
+/// s'espacent, sans laisser les textes en attente remplir la mémoire.
+const FIRST_COMMIT: Duration = Duration::from_secs(1);
+const MAX_COMMIT: Duration = Duration::from_secs(60);
+const MAX_BATCH: usize = 2_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -47,6 +51,7 @@ pub fn sync(
     };
     let mut pending: Vec<PathBuf> = folders.to_vec();
     let mut visited = HashSet::new();
+    let (mut batch, mut pause, mut last_commit) = (0, FIRST_COMMIT, Instant::now());
     // Dossiers illisibles pour l'instant, comme ceux d'un disque débranché : leur contenu
     // déjà indexé est conservé. Celui d'un dossier devenu interdit est oublié.
     let mut unreadable: Vec<Vec<u8>> = Vec::new();
@@ -110,8 +115,12 @@ pub fn sync(
             let body = body.unwrap_or_default();
             update.put(&key, stamp, &body)?;
             report.indexed += 1;
-            if report.indexed.is_multiple_of(BATCH) {
+            batch += 1;
+            if batch >= MAX_BATCH || last_commit.elapsed() >= pause {
                 update.commit()?;
+                batch = 0;
+                pause = (pause * 2).min(MAX_COMMIT);
+                last_commit = Instant::now();
             }
         }
     }

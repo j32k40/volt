@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use volt_core::files::Change;
 
 struct Entry {
@@ -55,15 +55,91 @@ impl Queue {
     }
 }
 
-/// Ajoute à `index` tout ce que contient `root`. Chaque fil de lecture appelle d'abord
-/// `on_start`, par exemple pour baisser sa priorité.
+/// Entrées revues pendant la relecture d'un disque, parmi celles qu'il avait au début.
+pub struct Seen {
+    bits: Vec<u64>,
+    known: usize,
+}
+
+impl Seen {
+    pub fn new(index: &RwLock<NameIndex>, drive: &Path) -> Self {
+        let index = read_lock(index);
+        let known = index.entry_parent.len();
+        let mut seen = Self {
+            bits: vec![0; known.div_ceil(64)],
+            known,
+        };
+        let drive = index.find_path(&to_bytes(drive.as_os_str()));
+        for id in 0..known as Id {
+            // Le reste n'est pas concerné : il compte comme déjà revu.
+            if !drive.is_some_and(|drive| index.is_inside(id, drive)) {
+                seen.mark(id);
+            }
+        }
+        seen
+    }
+
+    pub(crate) fn mark(&mut self, id: Id) {
+        // Une entrée ajoutée depuis le début n'est jamais périmée.
+        if let Some(bits) = self.bits.get_mut(id as usize / 64) {
+            *bits |= 1 << (id % 64);
+        }
+    }
+
+    fn has(&self, id: Id) -> bool {
+        self.bits[id as usize / 64] & (1 << (id % 64)) != 0
+    }
+}
+
+/// Entrées ajoutées, ou retirées, en tenant une fois le verrou : une recherche ne
+/// l'attend jamais longtemps.
+pub(crate) const LOT: usize = 2_000;
+
+pub(crate) fn read_lock(index: &RwLock<NameIndex>) -> RwLockReadGuard<'_, NameIndex> {
+    index.read().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn write_lock(index: &RwLock<NameIndex>) -> RwLockWriteGuard<'_, NameIndex> {
+    index.write().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Ajoute à `index` tout ce que contient `root`. Voir `scan_shared`.
 pub fn scan(
     index: &mut NameIndex,
     root: &Path,
     threads: usize,
     on_start: &(dyn Fn() + Sync),
 ) -> Result<(), IndexFull> {
-    let root_id = insert_path(index, root, true)?;
+    let shared = RwLock::new(std::mem::take(index));
+    let mut seen = Seen::new(&shared, root);
+    let done = scan_shared(&shared, root, threads, on_start, &mut seen);
+    *index = shared.into_inner().unwrap_or_else(|e| e.into_inner());
+    done
+}
+
+/// Ajoute à `index`, qui reste utilisable pendant ce temps, tout ce que contient `root`,
+/// et note dans `seen` ce qui y était déjà. Chaque fil de lecture appelle d'abord
+/// `on_start`, par exemple pour baisser sa priorité.
+///
+/// `index` peut être modifié par ailleurs, sauf par `compact`, qui change les
+/// identifiants.
+pub fn scan_shared(
+    index: &RwLock<NameIndex>,
+    root: &Path,
+    threads: usize,
+    on_start: &(dyn Fn() + Sync),
+    seen: &mut Seen,
+) -> Result<(), IndexFull> {
+    let root_id = {
+        let mut index = write_lock(index);
+        let id = insert_path(&mut index, root, true)?;
+        let mut at = Some(id);
+        while let Some(id) = at {
+            seen.mark(id);
+            at = index.parent(id);
+        }
+        id
+    };
     let queue = Queue {
         todo: Mutex::default(),
         ready: Condvar::new(),
@@ -91,14 +167,25 @@ pub fn scan(
         let mut result = Ok(());
         for (dir, id, entries) in rx {
             let mut below = Vec::new();
-            for e in entries {
-                if result.is_err() {
+            for lot in entries.chunks(LOT) {
+                let mut index = write_lock(index);
+                // Dossier retiré depuis sa lecture.
+                if result.is_err() || !index.exists(id) {
                     break;
                 }
-                match index.insert(Some(id), &e.name, e.dir) {
-                    Ok(child) if e.dir => below.push((dir.join(from_bytes(&e.name)), child)),
-                    Ok(_) => {}
-                    Err(full) => result = Err(full),
+                for e in lot {
+                    match index.insert(Some(id), &e.name, e.dir) {
+                        Ok(child) => {
+                            seen.mark(child);
+                            if e.dir {
+                                below.push((dir.join(from_bytes(&e.name)), child));
+                            }
+                        }
+                        Err(full) => {
+                            result = Err(full);
+                            break;
+                        }
+                    }
                 }
             }
             queue.push(below);
@@ -106,6 +193,53 @@ pub fn scan(
         }
         result
     })
+}
+
+/// Retire ce qui existait avant la relecture et n'a pas été revu.
+pub fn forget_unseen(index: &RwLock<NameIndex>, seen: &Seen) {
+    let mut removed = Vec::new();
+    for from in (0..seen.known).step_by(64 * 1024) {
+        let to = (from + 64 * 1024).min(seen.known);
+        let lot: Vec<Id> = {
+            let index = read_lock(index);
+            let ids = from as Id..to as Id;
+            ids.filter(|id| !seen.has(*id) && index.exists(*id))
+                .collect()
+        };
+        remove_all(index, &lot);
+        removed.extend(lot);
+    }
+    forget_orphans(index, &removed);
+}
+
+/// Retire ce que contenaient ces entrées déjà retirées.
+pub fn forget_orphans(index: &RwLock<NameIndex>, removed: &[Id]) {
+    if removed.is_empty() {
+        return;
+    }
+    // Une entrée orpheline le reste : la liste est encore juste une fois le verrou rendu.
+    let orphans = read_lock(index).orphans(removed);
+    remove_all(index, &orphans);
+}
+
+/// Retire tout ce qui a été ajouté depuis que l'index avait `known` identifiants.
+pub(crate) fn forget_since(index: &RwLock<NameIndex>, known: usize) {
+    let added: Vec<Id> = {
+        let index = read_lock(index);
+        let ids = known as Id..index.entry_parent.len() as Id;
+        ids.filter(|id| index.exists(*id)).collect()
+    };
+    remove_all(index, &added);
+    forget_orphans(index, &added);
+}
+
+fn remove_all(index: &RwLock<NameIndex>, ids: &[Id]) {
+    for lot in ids.chunks(LOT) {
+        let mut index = write_lock(index);
+        for id in lot {
+            index.remove(*id);
+        }
+    }
 }
 
 fn read_dir(dir: &Path) -> Vec<Entry> {
@@ -196,14 +330,16 @@ pub fn prepare(change: Change) -> Ready {
     }
 }
 
-/// Met l'index à jour, sans accès au disque.
-pub fn commit(index: &mut NameIndex, ready: Ready) -> Result<(), IndexFull> {
+/// Met l'index à jour, sans accès au disque. Ajoute à `removed` les entrées retirées, dont
+/// le contenu reste à oublier : voir `forget_orphans`.
+pub fn commit(index: &mut NameIndex, ready: Ready, removed: &mut Vec<Id>) -> Result<(), IndexFull> {
     let find = |index: &NameIndex, path: &Path| index.find_path(&to_bytes(path.as_os_str()));
     let found = match ready {
         Ready::Add(found) => found,
         Ready::Remove(path) => {
             if let Some(id) = find(index, &path) {
-                index.remove_tree(id);
+                index.remove(id);
+                removed.push(id);
             }
             return Ok(());
         }
@@ -211,10 +347,16 @@ pub fn commit(index: &mut NameIndex, ready: Ready) -> Result<(), IndexFull> {
             let parent = to.parent().and_then(|p| find(index, p));
             match (find(index, &from), parent, to.file_name()) {
                 (Some(id), Some(parent), Some(name)) if !found.is_empty() => {
-                    index.rename(id, Some(parent), &to_bytes(name))?;
+                    let name = to_bytes(name);
+                    // Remplacé par ce nouveau venu.
+                    removed.extend(index.find(Some(parent), &name).filter(|old| *old != id));
+                    index.rename(id, Some(parent), &name)?;
                 }
                 // Parti là où l'index ne va pas, comme la corbeille ou un dossier interdit.
-                (Some(id), ..) => index.remove_tree(id),
+                (Some(id), ..) => {
+                    index.remove(id);
+                    removed.push(id);
+                }
                 (None, ..) => {}
             }
             found
@@ -304,7 +446,11 @@ mod tests {
     use super::*;
 
     fn apply(index: &mut NameIndex, change: Change) {
-        commit(index, prepare(change)).unwrap();
+        let mut removed = Vec::new();
+        commit(index, prepare(change), &mut removed).unwrap();
+        for orphan in index.orphans(&removed) {
+            index.remove(orphan);
+        }
     }
 
     fn count(index: &NameIndex, q: &str) -> usize {
@@ -406,6 +552,83 @@ mod tests {
         apply(&mut index, Change::Renamed(at("dossier1"), at("final")));
         assert_eq!(count(&index, "tardif"), 1);
         assert_eq!(count(&index, "fiche"), 600);
+    }
+
+    /// Tous les chemins, triés, et leur nombre selon l'index.
+    fn all(index: &NameIndex) -> (Vec<Vec<u8>>, usize) {
+        let ids = 0..index.entry_parent.len() as Id;
+        let mut paths: Vec<_> = ids.filter_map(|id| index.path(id)).collect();
+        paths.sort();
+        (paths, index.len())
+    }
+
+    #[test]
+    fn reading_again_in_place_gives_the_same_as_a_new_index() {
+        let (tmp, index) = tree();
+        let at = |p: &str| tmp.path().join(p);
+        fs::remove_dir_all(at("dossier1")).unwrap();
+        fs::remove_file(at("dossier2/interne/fiche0.txt")).unwrap();
+        fs::rename(at("dossier3"), at("dossier4/deplace")).unwrap();
+        fs::create_dir(at("dossier1")).unwrap();
+        fs::write(at("dossier1/nouveau.txt"), "").unwrap();
+        // Un fichier remplacé par un dossier de même nom.
+        fs::remove_file(at("dossier5/interne/fiche1.txt")).unwrap();
+        fs::create_dir(at("dossier5/interne/fiche1.txt")).unwrap();
+        fs::write(at("dossier5/interne/fiche1.txt/dedans.txt"), "").unwrap();
+
+        let shared = RwLock::new(index);
+        let mut seen = Seen::new(&shared, tmp.path());
+        scan_shared(&shared, tmp.path(), 4, &|| (), &mut seen).unwrap();
+        // Rien n'est perdu avant la fin : l'ancien contenu sert encore.
+        assert!(count(&shared.read().unwrap(), "fiche0") > 28);
+        forget_unseen(&shared, &seen);
+
+        let mut fresh = NameIndex::new();
+        scan(&mut fresh, tmp.path(), 4, &|| ()).unwrap();
+        assert_eq!(all(&shared.read().unwrap()), all(&fresh));
+    }
+
+    #[test]
+    fn changes_during_a_reading_are_kept() {
+        let (tmp, index) = tree();
+        let shared = RwLock::new(index);
+        let mut seen = Seen::new(&shared, tmp.path());
+        // Chaque changement est appliqué en direct pendant la lecture, puis rejoué à la
+        // fin, comme dans l'appli.
+        let (tx, rx) = mpsc::channel();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let tx = tx;
+                for n in 0..30 {
+                    let dir = tmp.path().join(format!("dossier{n}"));
+                    let to = tmp.path().join(format!("dossier{}/range{n}", (n + 7) % 30));
+                    let change = match n % 3 {
+                        0 => {
+                            fs::write(dir.join("ajout.txt"), "").unwrap();
+                            Change::Added(dir.join("ajout.txt"))
+                        }
+                        1 => {
+                            fs::remove_dir_all(dir.join("interne")).unwrap();
+                            Change::Removed(dir.join("interne"))
+                        }
+                        _ => {
+                            fs::rename(dir.join("interne"), &to).unwrap();
+                            Change::Renamed(dir.join("interne"), to)
+                        }
+                    };
+                    apply(&mut shared.write().unwrap(), change.clone());
+                    tx.send(change).unwrap();
+                }
+            });
+            scan_shared(&shared, tmp.path(), 4, &|| (), &mut seen).unwrap();
+        });
+        forget_unseen(&shared, &seen);
+        for change in rx {
+            apply(&mut shared.write().unwrap(), change);
+        }
+        let mut fresh = NameIndex::new();
+        scan(&mut fresh, tmp.path(), 4, &|| ()).unwrap();
+        assert_eq!(all(&shared.read().unwrap()), all(&fresh));
     }
 
     #[test]

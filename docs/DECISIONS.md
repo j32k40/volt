@@ -32,3 +32,8 @@ Choix réversibles, tranchés sans demander, avec leur raison.
 | 26 | Première version publiée : 1.0.1. L'étiquette `v1.0.0` reste en place, sans fichiers. | Des défauts graves ont été trouvés avant la mise en ligne. Une étiquette déjà poussée ne se déplace pas. |
 | 27 | L'essai du débordement retient le lecteur jusqu'à la fin des écritures. | Il comptait sur une machine rapide : à 2 000 fichiers par seconde, rien ne débordait et il échouait sans défaut dans Volt. La vérification est la même. |
 | 28 | La confirmation d'un arrêt ne compte qu'après 600 ms, et jamais sur une touche maintenue. | Un double-clic ou une répétition du clavier ne sont pas une réponse. |
+| 29 | Relecture des disques dans l'index en service. Ce qui n'a pas été revu n'est retiré qu'à la fin. | Les noms lus sont trouvés aussitôt, et la mémoire ne contient jamais deux index. Les changements reçus entre-temps sont appliqués de nouveau à la fin. |
+| 30 | Au plus 2 000 mots essayés pour un début de mot, par partie de l'index de contenu. | « mot » passait de 3 à plus de 50 ms quand 50 000 mots commencent ainsi. Un document peut manquer jusqu'à la lettre suivante. |
+| 31 | Avec le service NTFS, tout est relu une heure après le lancement. | Le journal ne dit pas qu'un dossier est devenu interdit : ses noms resteraient visibles. |
+| 32 | Les parties de l'index de contenu sont fusionnées après un retrait. | Sinon, le texte d'un document supprimé reste dans les fichiers de l'index. |
+| 33 | Faute de frappe acceptée : une seule, sur un mot d'au moins quatre lettres. Synonymes des commandes : par leur début seulement. | Au-delà, les résultats sans rapport passent devant les bons. |
