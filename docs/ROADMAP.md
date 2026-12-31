@@ -55,7 +55,7 @@ construite sur une base cassée.
 
 | Version | État |
 | --- | --- |
-| v1.0 | en cours |
-| v1.1 | à faire |
+| v1.0 | publiée |
+| v1.1 | en cours |
 | v1.2 | à faire |
 | v1.3 | à faire |

@@ -52,7 +52,7 @@ TODO ni donnée simulée, clippy sans avertissement.
 - [x] **9. Benchmarks et fuzzing.** Les cinq objectifs de SPEC.md, chiffres réels.
 - [x] **10. Installeur et version portable.** Installation, désinstallation propre
   et sommes SHA-256 vérifiées en CI.
-- [ ] **11. Relecture indépendante** (sécurité, concurrence, performances),
+- [x] **11. Relecture indépendante** (sécurité, concurrence, performances),
   corrections, rapport final, publication.
 
 ## Cas à ne pas oublier

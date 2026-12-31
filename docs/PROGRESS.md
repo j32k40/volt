@@ -5,8 +5,8 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 
 ## État
 
-Version en cours : **v1.0, non publiée**. Tout le code est écrit et relu ; reste à
-obtenir une CI Windows entièrement verte.
+**v1.0.0** : code relu, CI Windows entièrement verte (exécution 52892314817). Publiée par
+l'étiquette `v1.0.0`. Prochaine version : v1.1.
 
 | Partie | Sous Windows (GitHub Actions) |
 | --- | --- |
@@ -22,10 +22,14 @@ obtenir une CI Windows entièrement verte.
 
 ## Où reprendre
 
-1. Obtenir une CI verte sur `main` : `tests`, `package`, `audit`, `fuzz`.
-2. Ajouter `docs/images/barre.png` (artefact `captures`) et `docs/releases/1.0.0.md`,
-   exigé par `release.yml`.
-3. Étiquette `v1.0.0`, puis contrôle des fichiers publiés.
+1. Contrôler la publication `v1.0.0` : fichiers présents et empreintes justes.
+2. Commencer la v1.1 : nouvelle relecture complète, puis corrections et performances.
+   Points déjà connus :
+   - barre visible : p95 de 49 à 50 ms, juste sous l'objectif de 50 ms ;
+   - premier lancement sur un disque froid : montrer les noms déjà lus au lieu
+     d'attendre la fin ;
+   - une machine de la CI s'est figée pendant l'essai de l'installateur (exécution
+     52885241830), sans journal. Non reproduit depuis.
 
 ## Mesures
 
@@ -35,6 +39,7 @@ Version optimisée, machines `windows-latest` de GitHub (4 cœurs, 16 Go).
 | --- | --- | --- | --- | --- |
 | raccourci → barre visible, pendant l'indexation | EPYC 9V74 | 33,5 ms | 49,2 ms | < 50 ms |
 | idem | Xeon 8370C | 34,1 ms | 49,2 ms | < 50 ms |
+| raccourci → barre visible, au repos | EPYC 7763 | 33,3 ms | 49,3 ms (max 49,7) | < 50 ms |
 | frappe → résultats, 1 M de noms | EPYC 9V74 | 1,8 ms | 6,1 ms | < 10 ms |
 | idem | Xeon 8370C | 2,3 ms | 8,1 ms | < 10 ms |
 | recherche de contenu, 10 000 documents | EPYC 9V74 | 0,26 ms | 0,76 ms | < 100 ms |
@@ -55,7 +60,8 @@ et tout fichier créé depuis.
 
 ## Tests manuels à faire
 
-Attendre la v1.0 publiée. Ce que la CI ne peut pas vérifier :
+Avec la [dernière version publiée](https://github.com/j32k40/volt/releases/latest).
+Ce que la CI ne peut pas vérifier :
 
 - saisie avec un IME (japonais, chinois) ;
 - plusieurs écrans, avec des échelles différentes ;
