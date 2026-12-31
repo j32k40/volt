@@ -5,9 +5,15 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 
 ## État
 
-**v1.0.1** : première version à publier. L'étiquette `v1.0.0` existe, mais rien n'a été
-publié : un essai instable a bloqué la publication, et une seconde relecture a trouvé
-quatre défauts graves (F1 à F4 dans [REVIEW.md](REVIEW.md)), corrigés dans la 1.0.1.
+| Version | État |
+| --- | --- |
+| [1.0.1](https://github.com/j32k40/volt/releases/tag/v1.0.1) | publiée le 31 décembre 2026 |
+| [1.1.0](https://github.com/j32k40/volt/releases/tag/v1.1.0) | publiée le 31 décembre 2026 |
+| [1.2.0](https://github.com/j32k40/volt/releases/tag/v1.2.0) | publiée le 31 décembre 2026 |
+| [1.3.0](https://github.com/j32k40/volt/releases/tag/v1.3.0) | en cours de publication |
+| 1.4 | codée, [demande de fusion 4](https://github.com/j32k40/volt/pull/4) |
+
+L'étiquette `v1.0.0` existe, sans fichiers (décision 26 dans [DECISIONS.md](DECISIONS.md)).
 
 | Partie | Sous Windows (GitHub Actions) |
 | --- | --- |
@@ -21,17 +27,39 @@ quatre défauts graves (F1 à F4 dans [REVIEW.md](REVIEW.md)), corrigés dans la
 | Disque branché puis retiré | réussi, avec un disque virtuel |
 | Installateur, mise à jour, désinstallation, version portable | réussi |
 
+## Risque connu : machines Windows figées
+
+Pendant les essais d'installation, 7 machines de GitHub sur environ 300 se sont figées
+entièrement : aucun redémarrage constaté, réseau jamais revenu. **Cause inconnue.** Le
+31 décembre 2026, l'utilisateur a choisi de publier la 1.1, la 1.2 et la 1.3 malgré tout,
+avec un avertissement sur chaque page.
+
+| Essai (premier passage sur une machine neuve) | Machines figées |
+| --- | --- |
+| CI, étape d'installation | 2 sur environ 15 |
+| Même parcours, en boucle ou répété | 4 sur 91 |
+| Même parcours, la moitié sans service NTFS, étapes localisées | 1 sur 96, **sans service** |
+| Même parcours, avec un court délai avant chaque étape | 0 sur 100 |
+| Même lecture du disque par un autre programme, Volt fermé | 0 sur 80 |
+| Même parcours, processeur noté avant l'essai | 0 sur 94, dont 15 EPYC 9V45 |
+
+- Le gel le mieux localisé survient moins de 2 secondes environ après le début de la mise à
+  jour, quand l'installateur demande à Volt de se fermer.
+- D'autres projets perdent des machines entières de la même façon. GitHub a
+  [reproduit un gel](https://github.com/actions/runner-images/issues/14938) sur une famille
+  de matériel Azure ; Microsoft l'a relié au processeur
+  [EPYC 9V45](https://github.com/microsoft/aspire/pull/23601), quand WSL démarre.
+- Rien ne prouve que nos gels aient cette cause : le processeur des machines figées n'a pas
+  été noté, et Volt ne lance pas WSL.
+- Pistes restantes : arrêter dans l'ordre les fils de Volt à la fermeture ; obtenir une copie
+  de la mémoire d'une machine figée.
+
+Outils de l'enquête : branche `essai/gel`.
+
 ## Où reprendre
 
-1. CI verte sur `main`, étiquette `v1.0.1`, puis contrôle des fichiers publiés et de
-   leurs empreintes.
-2. v1.1 : corriger les constats « à corriger » de [REVIEW.md](REVIEW.md), puis performances.
-   Points déjà connus :
-   - barre visible : p95 de 49 à 50 ms, juste sous l'objectif de 50 ms ;
-   - premier lancement sur un disque froid : montrer les noms déjà lus au lieu
-     d'attendre la fin ;
-   - une machine de la CI s'est figée pendant l'essai de l'installateur (exécution
-     52885241830), sans journal. Non reproduit depuis.
+Publier la 1.3. Puis finir la 1.4 : modèle de menace, relecture indépendante,
+mesures.
 
 ## Mesures
 
@@ -41,11 +69,17 @@ Version optimisée, machines `windows-latest` de GitHub (4 cœurs, 16 Go).
 | --- | --- | --- | --- | --- |
 | raccourci → barre visible, pendant l'indexation | EPYC 9V74 | 33,5 ms | 49,2 ms | < 50 ms |
 | idem | Xeon 8370C | 34,1 ms | 49,2 ms | < 50 ms |
+| idem, version publiée | EPYC 7763 | 33,2 ms | 49,8 ms (max 64,9) | < 50 ms |
 | raccourci → barre visible, au repos | EPYC 7763 | 33,3 ms | 49,3 ms (max 49,7) | < 50 ms |
+| idem, version publiée | EPYC 7763 | 33,0 ms | 48,2 ms (max 58,9) | < 50 ms |
 | frappe → résultats, 1 M de noms | EPYC 9V74 | 1,8 ms | 6,1 ms | < 10 ms |
 | idem | Xeon 8370C | 2,3 ms | 8,1 ms | < 10 ms |
 | recherche de contenu, 10 000 documents | EPYC 9V74 | 0,26 ms | 0,76 ms | < 100 ms |
 | idem | Xeon 8370C | 0,31 ms | 0,72 ms | < 100 ms |
+
+Version 1.1.0, EPYC 7763 : barre visible en 49,5 ms (p95) ; frappe sur 1 M de noms en 2,4 ms ;
+contenu en 0,8 ms ; 132,5 Mo de mémoire privée au repos avec 1,51 M de noms.
+Version 1.2.0, EPYC 9V74 : 49,2 ms ; 2,6 ms ; 0,9 ms ; 132,4 Mo.
 
 L'index d'un million de noms occupe 72 Mo. Service NTFS : 1,41 M de noms listés en
 11 à 15 s (version de débogage).
@@ -73,3 +107,16 @@ Ce que la CI ne peut pas vérifier :
 - refus de l'UAC pendant la désinstallation : rien ne doit être retiré ;
 - pause de l'indexation du contenu sur batterie ;
 - avertissement SmartScreen : les fichiers ne sont pas signés.
+
+Depuis la 1.2 :
+
+- raccourcis de texte avec AltGr, le verrouillage des majuscules, le pavé numérique et les
+  accents en deux touches (« ^ » puis « e ») ;
+- raccourcis de texte dans vos applis habituelles : navigateur, messagerie, Word ;
+- copie d'un mot de passe depuis votre gestionnaire : il ne doit pas apparaître avec `pp`.
+
+Depuis la 1.3 :
+
+- photo d'un document dans un dossier choisi, trouvée par son texte ;
+- `Windows+Maj+S`, puis `ocr` dans la barre, avec du texte dans votre langue ;
+- la même chose sans aucune langue de reconnaissance dans Windows : Volt doit le dire.

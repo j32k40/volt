@@ -6220,7 +6220,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "volt"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "getrandom 0.4.4",
  "jiff",
@@ -6239,7 +6239,7 @@ dependencies = [
 
 [[package]]
 name = "volt-bench"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "tempfile",
  "volt-index-content",
@@ -6248,7 +6248,7 @@ dependencies = [
 
 [[package]]
 name = "volt-core"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "nucleo-matcher",
  "serde",
@@ -6258,7 +6258,7 @@ dependencies = [
 
 [[package]]
 name = "volt-extract"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "pdf-extract",
  "quick-xml 0.43.0",
@@ -6271,7 +6271,7 @@ dependencies = [
 
 [[package]]
 name = "volt-index-content"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "crc32fast",
  "encoding_rs",
@@ -6282,7 +6282,7 @@ dependencies = [
 
 [[package]]
 name = "volt-index-names"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "hashbrown 0.17.2",
  "memchr",
@@ -6295,7 +6295,7 @@ dependencies = [
 
 [[package]]
 name = "volt-platform-windows"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "tempfile",
  "volt-core",
@@ -6304,7 +6304,7 @@ dependencies = [
 
 [[package]]
 name = "volt-sandbox-probe"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "volt-core",
  "volt-platform-windows",
@@ -6312,7 +6312,7 @@ dependencies = [
 
 [[package]]
 name = "volt-sense"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "rten",
  "rten-tensor",
@@ -6324,7 +6324,7 @@ dependencies = [
 
 [[package]]
 name = "volt-service"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "volt-core",
  "volt-index-names",
@@ -6334,7 +6334,7 @@ dependencies = [
 
 [[package]]
 name = "volt-tools"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "base64",
  "jiff",
@@ -6348,7 +6348,7 @@ dependencies = [
 
 [[package]]
 name = "volt-ui"
-version = "1.1.0"
+version = "1.4.0"
 dependencies = [
  "slint",
  "slint-build",
