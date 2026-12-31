@@ -601,7 +601,10 @@ mod tests {
                 let tx = tx;
                 for n in 0..30 {
                     let dir = tmp.path().join(format!("dossier{n}"));
-                    let to = tmp.path().join(format!("dossier{}/range{n}", (n + 7) % 30));
+                    let to = tmp
+                        .path()
+                        .join(format!("dossier{}", (n + 7) % 30))
+                        .join(format!("range{n}"));
                     let change = match n % 3 {
                         0 => {
                             fs::write(dir.join("ajout.txt"), "").unwrap();
