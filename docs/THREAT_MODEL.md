@@ -1,6 +1,6 @@
 # Modèle de menace
 
-Version couverte : v1.3. À relire avant chaque version (voir ROADMAP.md).
+Version couverte : v1.4. À relire avant chaque version (voir ROADMAP.md).
 
 Les parades signalées ici sont essayées sous Windows à chaque CI, sauf mention
 contraire dans PROGRESS.md.
@@ -15,8 +15,9 @@ contraire dans PROGRESS.md.
 
 | Composant | Privilèges | Entrées non fiables |
 | --- | --- | --- |
-| `volt.exe` (interface, index) | utilisateur, jamais élevé | noms de fichiers, textes copiés, réponses du service et de l'extracteur, fichiers de réglages et d'index |
+| `volt.exe` (interface, index) | utilisateur, jamais élevé | noms de fichiers, titres de fenêtres, textes copiés, réponses du service et des processus isolés, fichiers de réglages et d'index, favoris des navigateurs, fichiers de Steam et de SSH |
 | `volt-extract.exe` | AppContainer sans capacité, job limité | contenu des PDF, fichiers Office et images |
+| `volt-sense.exe` (module à part, optionnel) | AppContainer sans capacité, job limité, lecture de ses deux fichiers | textes des documents, phrase cherchée |
 | `volt-service.exe` (optionnel) | LocalSystem à privilèges réduits, jeton restreint en écriture | tout message reçu sur le canal nommé, structures NTFS |
 
 ## Menaces et parades
@@ -47,7 +48,7 @@ Risque : exécution de code, blocage, épuisement mémoire, bombe de décompress
 
 Risque : injection de commande, affichage trompeur, plantage.
 
-- Aucun nom n'entre dans une ligne de commande. L'ouverture passe par
+- Aucun nom de fichier n'entre dans une ligne de commande. L'ouverture passe par
   `ShellExecuteExW` avec le chemin seul, sans paramètre ; l'affichage dans
   l'Explorateur passe par `SHOpenFolderAndSelectItems`.
 - Caractères de contrôle et marques bidirectionnelles rendus visibles à l'écran,
@@ -152,7 +153,7 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 
 ### T8. Dépendances et chaîne de publication
 
-- Versions verrouillées, `cargo-deny` et `cargo-audit` à chaque CI. Sept avis « non
+- Versions verrouillées, `cargo-deny` et `cargo-audit` à chaque CI. Huit avis « non
   maintenu », sans faille connue, sont acceptés un par un dans `.cargo/audit.toml`.
 - Analyseurs maison et protocoles soumis au fuzzing à chaque CI.
 - Une version publiée est compilée sans cache, celui-ci pouvant venir d'une autre
@@ -166,7 +167,10 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 
 - `volt.exe` n'ouvre aucune connexion. La recherche web ouvre une adresse
   `https` dans le navigateur par défaut, avec la requête encodée.
-- Seuls les schémas `https` et `http` sont acceptés dans les raccourcis web.
+- Seuls les schémas `https` et `http` sont acceptés dans les raccourcis web, les favoris et
+  les adresses tapées.
+- L'extension « ip » lit les adresses des cartes réseau de l'ordinateur, sans rien envoyer.
+- Le modèle de la recherche par le sens est livré avec son module : Volt ne le télécharge pas.
 
 ### T10. Historique du presse-papiers (désactivé par défaut)
 
@@ -208,6 +212,48 @@ Risque : devenir un enregistreur de frappe, ou écrire au mauvais endroit.
 - Seuls les textes écrits par l'utilisateur dans ses réglages sont saisis. Un saut de ligne
   devient Maj+Entrée, pour ne pas envoyer un message à moitié écrit.
 - Ces textes sont dans le fichier de réglages, non chiffrés : l'utilisateur en est prévenu.
+
+### T12. Extensions intégrées
+
+Risque : exécuter ce que l'utilisateur n'a pas demandé, ou lire plus que nécessaire.
+
+- Elles font partie de Volt : aucune extension extérieure ne peut être ajoutée.
+- « > commande » donne à `cmd.exe` le texte tapé, et lui seul. C'est la seule ligne de
+  commande libre. Rien ne la remplit à la place de l'utilisateur, et rien ne s'exécute avant
+  Entrée. La commande a les droits de l'utilisateur, jamais ceux d'un administrateur.
+- Les noms SSH, les pages de réglages et les numéros de jeux Steam sont limités à des lettres,
+  chiffres et quelques signes avant d'être transmis. Un nom SSH ne peut pas passer pour une
+  option.
+- Arrêter un programme demande une confirmation. Volt vérifie que le numéro de processus
+  correspond encore au même programme.
+- « Ouvrir en administrateur » passe par l'accord habituel de Windows (UAC). Volt lui-même
+  n'est jamais élevé.
+- Les favoris des navigateurs sont lus à la demande et gardés en mémoire, jamais
+  enregistrés. Seules les adresses `http` et `https` sont montrées.
+- Les mots de passe proposés viennent du hasard de Windows. Ils sont copiés avec les marques
+  qui demandent aux historiques de ne pas les retenir : un programme qui les ignore les verra.
+- Un dossier tapé dans la barre n'est lu que sur une lettre de lecteur. Un lecteur réseau
+  absent retarde seulement les extensions, pas la recherche.
+- Les saisies rappelées par la flèche du haut restent en mémoire et disparaissent à la
+  fermeture.
+
+### T13. Recherche par le sens (désactivée par défaut)
+
+Risque : texte hostile qui exploite le modèle ; vecteurs qui trahissent un document.
+
+- Le module tourne dans le même genre de bac à sable que l'extracteur : ni réseau, ni accès
+  aux fichiers, sauf le modèle et son découpage, en lecture. 1 Go de mémoire au plus.
+- Contrairement à l'extracteur, un même processus voit plusieurs documents à la suite. Un
+  texte qui en prendrait le contrôle pourrait fausser les vecteurs suivants, sans pouvoir
+  rien envoyer ni écrire.
+- Chaque réponse est vérifiée : nombre, taille, valeurs finies. Un module muet est arrêté.
+- Un vecteur laisse deviner le sujet d'un texte. Ils sont donc gardés comme l'index : dossier
+  réservé à l'utilisateur, non chiffrés, effacés avec le document ou quand le réglage est
+  désactivé.
+- Un document modifié, supprimé ou sorti des dossiers choisis n'est plus montré, même avant
+  l'effacement de ses vecteurs.
+- L'installation du module repose sur l'empreinte publiée. Volt ne vérifie pas le modèle : un
+  programme capable de le remplacer pourrait aussi remplacer Volt (T3).
 
 ## Hors du modèle
 

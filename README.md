@@ -15,6 +15,10 @@ pour ouvrir des applis, trouver des fichiers et chercher sur le web.
 - **Presse-papiers** : ce que vous avez copié, chiffré, si vous activez l'historique.
 - **Raccourcis de texte** : `cdt` devient « Cordialement » dans toutes les applis.
 - **Calculs, unités et commandes** : `12*7,5`, `10 km en miles`, `verrouiller`.
+- **Une trentaine d'extensions** : fenêtres ouvertes, favoris, emojis, couleurs, dates,
+  minuteurs, réglages de Windows… Tapez `?` pour les voir toutes.
+- **Recherche par le sens**, en option : `sens facture du garage` trouve un document qui parle
+  de réparation automobile. Tout se passe sur votre ordinateur.
 
 Aucune télémétrie, aucune connexion réseau par l'appli. Interface en français et en
 anglais.
@@ -41,7 +45,9 @@ signale et vous pouvez en choisir un autre.
 | `Entrée` | ouvrir |
 | `Ctrl+Entrée` | afficher dans l'Explorateur |
 | `Ctrl+Maj+C` | copier le chemin, ou le texte de l'historique |
-| `Ctrl+Suppr` | retirer un texte de l'historique |
+| `Ctrl+Suppr` | retirer un texte de l'historique, ou fermer une fenêtre trouvée |
+| `Ctrl+Maj+Entrée` | ouvrir en administrateur |
+| `↑`, barre vide | rappeler la dernière saisie |
 | `Ctrl+K` | réglages |
 | `Échap` | fermer |
 
@@ -55,6 +61,14 @@ Tous deux se règlent par `Ctrl+K` et sont désactivés au départ.
   l'appli précédente. Ce qui ressemble à un mot de passe n'est pas retenu.
 - **Raccourcis** : une ligne par abréviation, comme `cdt, Cordialement,\nZoé`. Elle est
   remplacée dès l'espace ou le signe qui la suit.
+
+### Recherche par le sens
+
+1. Installez Volt, puis `volt-…-sense-setup.exe`. Pour la version portable, décompressez
+   `volt-…-sense-portable.zip` à côté de `volt.exe`.
+2. Dans les réglages, choisissez des dossiers et cochez la recherche par le sens. Volt prépare
+   les documents en arrière-plan, sur secteur, ce qui peut prendre des heures.
+3. Tapez `sens` suivi d'une idée.
 
 ### Indexation rapide NTFS
 
