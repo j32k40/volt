@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Volt – third-party licenses</title>
+<style>body{font:15px system-ui;max-width:52rem;margin:2rem auto;padding:0 1rem}pre{white-space:pre-wrap;font-size:13px}</style>
+<h1>Third-party licenses</h1>
+<p>Volt is distributed under GPL-3.0-only and includes the following components.</p>
+{{#each licenses}}
+<h2>{{name}}</h2>
+<ul>
+{{#each used_by}}<li>{{crate.name}} {{crate.version}}{{#if crate.repository}} – {{crate.repository}}{{/if}}</li>
+{{/each}}
+</ul>
+<pre>{{text}}</pre>
+{{/each}}
+</html>

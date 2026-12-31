@@ -1,5 +1,6 @@
 //! Service privilégié et minimal. Il ne contient aucune commande d'écriture ni
 //! d'exécution, et ne révèle à un client que les noms qu'il pourrait lister.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
 #[cfg(windows)]

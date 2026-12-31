@@ -14,3 +14,6 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [lints]
 workspace = true
+
+[build-dependencies]
+winresource = "0.1.34"

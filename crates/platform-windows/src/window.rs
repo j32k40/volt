@@ -3,7 +3,8 @@
 use crate::Result;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
@@ -42,7 +43,8 @@ impl Window {
         HWND(self.0 as *mut _)
     }
 
-    /// Retire la barre de la barre des tâches et d'Alt+Tab, coins arrondis.
+    /// Retire la barre de la barre des tâches et d'Alt+Tab, sans animation
+    /// d'ouverture, coins arrondis.
     pub fn style_as_bar(self) -> Result<()> {
         // SAFETY: Windows valide l'identifiant ; aucun pointeur n'est transmis.
         unsafe {
@@ -50,17 +52,24 @@ impl Window {
             let style = (style & !(WS_EX_APPWINDOW.0 as isize)) | WS_EX_TOOLWINDOW.0 as isize;
             SetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE, style);
         }
-        let round = DWMWCP_ROUND;
-        // SAFETY: `round` reste valide pendant l'appel et la taille est la sienne.
-        // L'attribut n'existe pas sous Windows 10 : l'échec y est normal.
-        let _ = unsafe {
+        let (instant, round) = (windows::core::BOOL::from(true), DWMWCP_ROUND);
+        // SAFETY: les deux valeurs restent valides pendant les appels et les tailles
+        // sont les leurs. Les coins arrondis n'existent pas sous Windows 10 : l'échec
+        // y est normal.
+        unsafe {
             DwmSetWindowAttribute(
+                self.hwnd(),
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                (&raw const instant).cast(),
+                size_of_val(&instant) as u32,
+            )?;
+            let _ = DwmSetWindowAttribute(
                 self.hwnd(),
                 DWMWA_WINDOW_CORNER_PREFERENCE,
                 (&raw const round).cast(),
                 size_of_val(&round) as u32,
-            )
-        };
+            );
+        }
         Ok(())
     }
 

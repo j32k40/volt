@@ -1,10 +1,14 @@
 //! Mesures reproductibles : mêmes données à chaque exécution (graine fixe).
 //!
 //! `volt-bench names [nombre]` ou `volt-bench content [nombre]`
+//!
+//! Pour mesurer Volt lui-même : `files <dossier> <nombre>` crée des fichiers vides,
+//! `count <names.idx>` donne le nombre de noms d'un index enregistré.
 #![forbid(unsafe_code)]
 
 mod data;
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn main() {
@@ -21,8 +25,18 @@ fn main() {
             let count = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000);
             content(count);
         }
+        Some("files") if args.len() == 3 => {
+            files(Path::new(&args[1]), args[2].parse().expect("un nombre"));
+        }
+        Some("count") if args.len() == 2 => {
+            let bytes = std::fs::read(&args[1]).expect("index lisible");
+            let index = volt_index_names::NameIndex::load(&bytes).expect("index valide");
+            println!("{}", index.len());
+        }
         _ => {
-            eprintln!("usage : volt-bench names|content [nombre]");
+            eprintln!(
+                "usage : volt-bench names|content [nombre], files <dossier> <nombre>, count <index>"
+            );
             std::process::exit(2);
         }
     }
@@ -87,6 +101,18 @@ fn names(count: usize) {
         }
     }
     report_line("frappe → résultats", times);
+}
+
+/// Mille fichiers vides par dossier.
+fn files(dir: &Path, count: usize) {
+    use rayon::prelude::*;
+    (0..count.div_ceil(1000)).into_par_iter().for_each(|d| {
+        let folder = dir.join(format!("dossier-{d}"));
+        std::fs::create_dir_all(&folder).expect("dossier créé");
+        for n in (d * 1000..count).take(1000) {
+            std::fs::File::create(folder.join(format!("rapport-{n}.txt"))).expect("fichier créé");
+        }
+    });
 }
 
 fn content(count: usize) {

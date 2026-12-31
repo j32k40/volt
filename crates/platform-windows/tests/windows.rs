@@ -25,9 +25,16 @@ fn start_menu_apps_are_listed_with_icons() {
     let apps = apps::list().unwrap();
     println!("{} applis", apps.len());
     assert!(!apps.is_empty());
-    let icon = apps::icon(&apps[0], 32).unwrap();
-    assert_eq!(icon.rgba.len(), 32 * 32 * 4);
-    assert!(icon.rgba.iter().any(|b| *b != 0));
+    let icons: Vec<_> = apps.iter().filter_map(|a| apps::icon(a, 32).ok()).collect();
+    println!("{} icônes", icons.len());
+    assert!(icons.len() * 10 >= apps.len() * 9);
+    for icon in icons {
+        assert_eq!(icon.rgba.len(), 32 * 32 * 4);
+        assert!(icon.rgba.iter().any(|b| *b != 0));
+        // Sinon, le mélange des couleurs déborde à l'affichage.
+        let valid = |p: &[u8; 4]| p[..3].iter().all(|c| *c <= p[3]);
+        assert!(icon.rgba.as_chunks::<4>().0.iter().all(valid));
+    }
 }
 
 #[test]
@@ -49,12 +56,24 @@ fn second_instance_wakes_the_first() {
         panic!("déjà lancé");
     };
     let (tx, rx) = mpsc::channel();
-    first.on_relaunch(move || tx.send(()).unwrap()).unwrap();
+    let quit = tx.clone();
+    first
+        .listen(
+            move || tx.send("show").unwrap(),
+            move || quit.send("quit").unwrap(),
+        )
+        .unwrap();
     assert!(matches!(
         instance::acquire(&name).unwrap(),
         instance::Instance::AlreadyRunning
     ));
-    rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let limit = Duration::from_secs(5);
+    assert_eq!(rx.recv_timeout(limit).unwrap(), "show");
+    // Ce processus reste en vie : la demande arrive, mais l'attente expire.
+    let ended = instance::ask_to_quit(&name, Duration::from_millis(200)).unwrap();
+    assert!(!ended);
+    assert_eq!(rx.recv_timeout(limit).unwrap(), "quit");
+    assert!(instance::ask_to_quit("volt-test-absent", limit).unwrap());
 }
 
 #[test]

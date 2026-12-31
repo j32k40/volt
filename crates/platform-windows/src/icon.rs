@@ -75,14 +75,11 @@ impl Bitmap {
         if lines == 0 {
             return Err(E_FAIL.into());
         }
-        // BGRA → RGBA. Une vieille icône sans transparence a un alpha nul partout.
-        let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0);
+        // BGRA → RGBA.
         for p in rgba.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
-            if opaque {
-                p[3] = 255;
-            }
         }
+        premultiply(&mut rgba);
         Ok(Icon {
             size: size as u32,
             rgba,
@@ -90,9 +87,56 @@ impl Bitmap {
     }
 }
 
+/// Donne des pixels prémultipliés, quel que soit le format choisi par Windows, qui
+/// ne l'indique pas : prémultiplié, alpha simple, ou alpha nul partout pour une
+/// vieille icône sans transparence.
+fn premultiply(rgba: &mut [u8]) {
+    let pixels = rgba.as_chunks_mut::<4>().0;
+    let opaque = pixels.iter().all(|p| p[3] == 0);
+    // Une composante prémultipliée ne dépasse son alpha que d'un arrondi.
+    let simple = pixels
+        .iter()
+        .any(|p| p[..3].iter().any(|c| *c > p[3].saturating_add(2)));
+    for p in pixels {
+        if opaque {
+            p[3] = 255;
+        }
+        let alpha = p[3];
+        for c in &mut p[..3] {
+            if simple {
+                *c = (u16::from(*c) * u16::from(alpha) / 255) as u8;
+            }
+            *c = (*c).min(alpha);
+        }
+    }
+}
+
 impl Drop for Bitmap {
     fn drop(&mut self) {
         // SAFETY: ce bitmap nous appartient et n'est sélectionné dans aucun contexte.
         let _ = unsafe { DeleteObject(self.0.into()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::premultiply;
+
+    fn done(mut rgba: Vec<u8>) -> Vec<u8> {
+        premultiply(&mut rgba);
+        rgba
+    }
+
+    #[test]
+    fn every_format_becomes_premultiplied() {
+        // Alpha simple.
+        assert_eq!(
+            done(vec![255, 0, 100, 128, 9, 9, 9, 0]),
+            [128, 0, 50, 128, 0, 0, 0, 0]
+        );
+        // Déjà prémultiplié, à un arrondi près.
+        assert_eq!(done(vec![100, 50, 129, 128]), [100, 50, 128, 128]);
+        // Sans transparence.
+        assert_eq!(done(vec![10, 20, 30, 0]), [10, 20, 30, 255]);
     }
 }

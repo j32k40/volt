@@ -17,7 +17,7 @@ use windows::Win32::Foundation::{
     E_FAIL, ERROR_ALREADY_EXISTS, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
 };
 use windows::Win32::Security::Isolation::{
-    CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
+    CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows::Win32::Security::{FreeSid, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES};
 use windows::Win32::System::JobObjects::{
@@ -76,6 +76,14 @@ fn container() -> Result<Container> {
             other => other.map(Container),
         }
     }
+}
+
+/// Retire de Windows l'identité du bac à sable, à la désinstallation. Sans effet si
+/// elle n'existe pas.
+pub fn remove_profile() -> Result<()> {
+    let name = wide(CONTAINER)?;
+    // SAFETY: `name` se termine par un zéro et vit pendant l'appel.
+    unsafe { DeleteAppContainerProfile(PCWSTR(name.as_ptr())) }
 }
 
 pub struct Extractor {

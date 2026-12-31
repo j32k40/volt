@@ -1,0 +1,17 @@
+# Exceptions une par une, jamais par catégorie : tout nouvel avis bloque la CI.
+# Toutes concernent des bibliothèques « non maintenues », sans faille connue et
+# sans version de remplacement. À revoir à chaque version de Volt.
+[advisories]
+ignore = [
+    # Absentes du programme Windows : dépendances de Slint et winit pour Linux.
+    "RUSTSEC-2025-0141", # bincode
+    "RUSTSEC-2026-0370", # zvariant
+    "RUSTSEC-2026-0371", # zbus_names
+    "RUSTSEC-2026-0372", # zvariant_derive
+    # Utilisée seulement pendant la compilation, par slint-build.
+    "RUSTSEC-2026-0441", # pin-utils
+    # Imposée par Slint.
+    "RUSTSEC-2026-0543", # chrono
+    # Polices des PDF, lues par volt-extract.exe dans son bac à sable.
+    "RUSTSEC-2026-0192", # ttf-parser
+]

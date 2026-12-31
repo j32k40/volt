@@ -22,6 +22,7 @@ use volt_ui::slint::{self, ComponentHandle, Model, VecModel};
 use volt_ui::{Bar, ResultItem, Settings, Theme, Tray};
 
 const BAR_WIDTH: f32 = 680.0;
+pub const INSTANCE: &str = "Volt.Instance";
 
 struct State {
     bar: slint::Weak<Bar>,
@@ -41,7 +42,7 @@ struct State {
     blur: slint::Timer,
 }
 
-fn texts_for(config: &Config) -> &'static Texts {
+pub fn texts_for(config: &Config) -> &'static Texts {
     match config.language {
         Language::Fr => Lang::Fr,
         Language::En => Lang::En,
@@ -66,7 +67,7 @@ fn on_ui(f: impl FnOnce(&Rc<State>) + Send + 'static) {
 }
 
 pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
-    let first = match instance::acquire("Volt.Instance")? {
+    let first = match instance::acquire(INSTANCE)? {
         instance::Instance::First(first) => first,
         instance::Instance::AlreadyRunning => return Ok(()),
     };
@@ -126,7 +127,14 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
     state.set_texts(texts);
     state.tray.show()?;
 
-    first.on_relaunch(|| on_ui(|s| s.show()))?;
+    first.listen(
+        || on_ui(|s| s.show()),
+        || {
+            on_ui(|_| {
+                let _ = slint::quit_event_loop();
+            })
+        },
+    )?;
     let registered = state.register(hotkey);
     if show || registered.is_err() {
         on_ui(move |s| {

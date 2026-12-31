@@ -12,14 +12,23 @@ mod settings;
 #[cfg(windows)]
 mod storage;
 #[cfg(windows)]
+mod uninstall;
+#[cfg(windows)]
 mod worker;
 
 #[cfg(windows)]
 fn main() {
-    // Lancé à l'ouverture de session, Volt reste discret ; lancé à la main, il
-    // montre sa barre.
-    let show = !std::env::args().any(|a| a == "--background");
-    if let Err(e) = bar::run(show) {
+    let done = match std::env::args().nth(1).as_deref() {
+        // Avant une mise à jour.
+        Some("--quit") => uninstall::quit(),
+        // Avant de supprimer les fichiers de Volt.
+        Some("--uninstall") => uninstall::run(),
+        // À l'ouverture de session, Volt reste discret.
+        Some("--background") => bar::run(false),
+        // Lancé à la main, il montre sa barre.
+        _ => bar::run(true),
+    };
+    if let Err(e) = done {
         volt_platform_windows::shell::show_error(&format!("Volt : {e}"));
         std::process::exit(1);
     }

@@ -24,3 +24,6 @@ volt-platform-windows = { path = "../platform-windows", features = ["testing"] }
 
 [lints]
 workspace = true
+
+[build-dependencies]
+winresource = "0.1.34"

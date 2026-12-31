@@ -89,12 +89,25 @@ fn save(window: Window, name: &str) {
 
 const LIMIT: Duration = Duration::from_secs(10);
 
+/// Vrai quand la barre est peinte à l'écran, comme la voit l'utilisateur.
+fn is_painted(bar: Window) -> bool {
+    bar.is_visible() && bar.pixel_on_screen(300, 50).ok() == Some(SURFACE)
+}
+
+/// Attend que la barre soit affichée et prête à recevoir du texte. Le focus seul ne
+/// suffit pas : Windows peut encore désigner une fenêtre qui vient d'être cachée.
+fn wait_until_open(bar: Window) {
+    wait("barre ouverte", LIMIT, || {
+        (is_painted(bar) && bar.has_focus()).then_some(())
+    });
+}
+
 /// Ouvre la barre, saisit `text` et attend un peu les résultats.
 fn ask(bar: Window, hotkey: Hotkey, text: &str) {
     if !bar.is_visible() {
         testing::press_hotkey(hotkey).unwrap();
     }
-    wait("focus", LIMIT, || bar.has_focus().then_some(()));
+    wait_until_open(bar);
     testing::type_text(text).unwrap();
     std::thread::sleep(Duration::from_millis(700));
 }
@@ -158,7 +171,7 @@ fn the_real_app_from_end_to_end() {
     let bar = wait("première ouverture", Duration::from_secs(30), || {
         testing::find_window("Volt").filter(|w| w.is_visible())
     });
-    wait("focus", LIMIT, || bar.has_focus().then_some(()));
+    wait_until_open(bar);
     save(bar, "1-vide");
     testing::type_text("été 12*12").unwrap();
     std::thread::sleep(Duration::from_millis(500));
@@ -252,9 +265,7 @@ fn measure_opening(bar: Window, hotkey: Hotkey) {
         let start = Instant::now();
         testing::press_hotkey(hotkey).unwrap();
         // Mesure ce que voit l'utilisateur : la couleur réellement à l'écran.
-        wait("barre affichée", LIMIT, || {
-            (bar.is_visible() && bar.pixel_on_screen(300, 50).ok() == Some(SURFACE)).then_some(())
-        });
+        wait("barre affichée", LIMIT, || is_painted(bar).then_some(()));
         times.push(start.elapsed());
         wait("focus", LIMIT, || bar.has_focus().then_some(()));
         close(bar);
