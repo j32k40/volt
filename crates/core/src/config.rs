@@ -41,6 +41,8 @@ pub struct Config {
     pub read_images: bool,
     /// Désactivé au départ : à l'utilisateur de décider si ses copies sont retenues.
     pub clipboard_history: bool,
+    /// Préparer les documents pour la recherche par le sens.
+    pub meaning: bool,
     /// Extensions refusées, par leur identifiant.
     pub disabled_tools: Vec<String>,
     /// Laisser le raccourci aux jeux et aux applis en plein écran.
@@ -77,6 +79,7 @@ impl Default for Config {
             text_shortcuts: Vec::new(),
             read_images: true,
             clipboard_history: false,
+            meaning: false,
             disabled_tools: Vec::new(),
             quiet_in_full_screen: false,
         }

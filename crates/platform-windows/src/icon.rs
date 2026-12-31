@@ -6,14 +6,32 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::MetadataExt;
 use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, SIZE};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1CreateFactory, ID2D1Factory,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWriteCreateFactory, IDWriteFactory,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HBITMAP, ReleaseDC,
+};
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPRGBA, IWICImagingFactory,
+    WICBitmapCacheOnLoad,
 };
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_FLAGS_AND_ATTRIBUTES,
 };
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromIDList, SHFILEINFOW, SHGFI_SYSICONINDEX,
@@ -21,7 +39,7 @@ use windows::Win32::UI::Shell::{
     SIIGBF_RESIZETOFIT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, w};
 
 /// Pixels RGBA prémultipliés, ligne du haut en premier.
 #[derive(Clone, Debug)]
@@ -65,6 +83,76 @@ pub fn of_program(path: &[u8], size: i32) -> Result<Icon> {
 /// Icône commune aux fichiers de cette extension, ou sans extension si elle est vide.
 pub fn of_type(extension: &str) -> Result<Icon> {
     shared(&format!("x.{extension}"), FILE_ATTRIBUTE_NORMAL)
+}
+
+/// Emoji en couleur, dessiné par Windows. COM doit être actif sur ce fil.
+pub fn of_emoji(emoji: &str, size: u32) -> Result<Icon> {
+    let text: Vec<u16> = emoji.encode_utf16().collect();
+    let side = size as f32;
+    let area = D2D_RECT_F {
+        left: 0.0,
+        top: 0.0,
+        right: side,
+        bottom: side,
+    };
+    let mut rgba = vec![0; (4 * size * size) as usize];
+    // SAFETY: interfaces COM renvoyées et libérées par la crate `windows` ; les structures
+    // passées par adresse vivent pendant chaque appel, et `rgba` a la taille annoncée par la
+    // largeur d'une ligne.
+    unsafe {
+        let images: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let bitmap = images.CreateBitmap(
+            size,
+            size,
+            &GUID_WICPixelFormat32bppPRGBA,
+            WICBitmapCacheOnLoad,
+        )?;
+        let drawing: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+        let properties = D2D1_RENDER_TARGET_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        let target = drawing.CreateWicBitmapRenderTarget(&bitmap, &properties)?;
+        let writing: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let format = writing.CreateTextFormat(
+            w!("Segoe UI Emoji"),
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            side * 0.72,
+            w!(""),
+        )?;
+        format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        // Pour les rares signes sans couleur : gris lisible sur fond clair comme sombre.
+        let gray = D2D1_COLOR_F {
+            r: 0.55,
+            g: 0.55,
+            b: 0.55,
+            a: 1.0,
+        };
+        let brush = target.CreateSolidColorBrush(&gray, None)?;
+        target.BeginDraw();
+        target.Clear(None);
+        target.DrawText(
+            &text,
+            &format,
+            &area,
+            &brush,
+            D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+        target.EndDraw(None, None)?;
+        bitmap.CopyPixels(std::ptr::null(), 4 * size, &mut rgba)?;
+    }
+    Ok(Icon { size, rgba })
 }
 
 pub fn of_folder() -> Result<Icon> {

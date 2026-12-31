@@ -350,6 +350,7 @@ pub fn timer(text: &str, context: &Context) -> Vec<Line> {
         subtitle: format!("{} {shown}", context.say("Dans", "In")),
         act: Act::Timer(seconds, label.to_owned()),
         swatch: None,
+        emoji: None,
     }]
 }
 

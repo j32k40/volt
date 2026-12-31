@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 use volt_core::extraction::{Kind, read_response, write_request};
+use volt_core::sense::{Hello, read_hello, read_vectors, write_texts};
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, HANDLE, HANDLE_FLAG_INHERIT, NTSTATUS, STATUS_ACCESS_DENIED,
     STATUS_DLL_INIT_FAILED, STATUS_DLL_NOT_FOUND, STATUS_ENTRYPOINT_NOT_FOUND,
@@ -283,6 +284,106 @@ impl Extractor {
         }
         drop(Handle(info.hThread));
         Ok(Handle(info.hProcess))
+    }
+}
+
+type Vectors = Vec<Vec<f32>>;
+
+/// Processus isolé qui reste ouvert pour changer des textes en vecteurs. Il a les mêmes
+/// limites que l'extracteur, avec plus de mémoire et sans limite de calcul.
+pub struct Helper {
+    job: Handle,
+    input: File,
+    hello: Hello,
+    answers: mpsc::Receiver<std::io::Result<Vectors>>,
+}
+
+impl Helper {
+    /// Charger le modèle prend une à deux secondes, plus sur un disque lent.
+    const LOAD: Duration = Duration::from_secs(120);
+    const ANSWER: Duration = Duration::from_secs(300);
+
+    /// `files` sont les seuls fichiers que le processus pourra lire.
+    pub fn start(
+        exe: &Path,
+        files: &[PathBuf],
+        background: bool,
+    ) -> std::result::Result<Self, Failure> {
+        let limits = Limits {
+            cpu: Duration::MAX,
+            time: Self::ANSWER,
+            memory: 1 << 30,
+            background,
+        };
+        let sandbox = Extractor::new(exe, limits)?;
+        let container = acl::sid_text(sandbox.container.0)?;
+        for file in files {
+            acl::allow_execute(file, &container)?;
+        }
+        let job = sandbox.job()?;
+        let (child_in, input) = pipe::<Handle, File>(true)?;
+        let (mut output, child_out) = pipe::<File, Handle>(false)?;
+        let process = sandbox.spawn(&job, child_in, child_out)?;
+        let (hello_tx, hello_rx) = mpsc::channel();
+        let (tx, answers) = mpsc::channel();
+        // Ce fil s'arrête quand le tube se ferme, donc au plus tard avec le processus.
+        let read = move || {
+            let hello = read_hello(&mut output);
+            let dimension = hello.as_ref().map_or(0, |h| h.dimension);
+            if hello_tx.send(hello).is_err() || dimension == 0 {
+                return;
+            }
+            loop {
+                let answer = read_vectors(&mut output, dimension);
+                let ended = answer.is_err();
+                if tx.send(answer).is_err() || ended {
+                    return;
+                }
+            }
+        };
+        let thread = std::thread::Builder::new().name("volt-sense".into());
+        let started = thread.spawn(read).map_err(Error::from);
+        let hello = started.map(|_| hello_rx.recv_timeout(Self::LOAD));
+        match hello {
+            Ok(Ok(Ok(hello))) => Ok(Self {
+                job,
+                input,
+                hello,
+                answers,
+            }),
+            other => {
+                // SAFETY: `job` est ouvert.
+                let _ = unsafe { TerminateJobObject(job.0, 1) };
+                if let Err(e) = other {
+                    return Err(e.into());
+                }
+                Err(start_failure(&process).map_or(Failure::TimedOut, Failure::Sandbox))
+            }
+        }
+    }
+
+    pub fn hello(&self) -> Hello {
+        self.hello
+    }
+
+    /// Un vecteur par texte. Après une erreur, le processus n'est plus utilisable.
+    pub fn embed(&mut self, texts: &[&str]) -> std::io::Result<Vectors> {
+        write_texts(&mut self.input, texts)?;
+        self.answers
+            .recv_timeout(Self::ANSWER)
+            .unwrap_or_else(|_| Err(ErrorKind::TimedOut.into()))
+            .and_then(|found| {
+                (found.len() == texts.len())
+                    .then_some(found)
+                    .ok_or_else(|| ErrorKind::InvalidData.into())
+            })
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        // SAFETY: `job` est ouvert.
+        let _ = unsafe { TerminateJobObject(self.job.0, 1) };
     }
 }
 

@@ -18,6 +18,7 @@ pub fn convert(text: &str, _: &Context) -> Vec<Line> {
         title,
         subtitle: kind.into(),
         swatch,
+        emoji: None,
     })
     .into()
 }

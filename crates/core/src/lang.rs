@@ -46,7 +46,17 @@ texts! {
     image_too_big: "Cette image est trop grande. Capturez une zone plus petite.", "This image is too large. Capture a smaller area.";
     image_slow: "La lecture de cette image a pris trop de temps.", "Reading this image took too long.";
     image_no_ocr: "Windows n’a aucune langue de reconnaissance de texte. Ajoutez-en une dans Paramètres > Heure et langue.", "Windows has no text recognition language. Add one in Settings > Time & language.";
-    tag_open: "Ouvrir", "Open";
+    meaning: "Recherche par le sens", "Search by meaning";
+    meaning_off: "Désactivée. Entrée pour l’activer dans les réglages", "Off. Press Enter to turn it on in the settings";
+    meaning_wait: "Recherche par le sens…", "Searching by meaning…";
+    meaning_none: "Aucun document assez proche", "No document is close enough";
+    meaning_empty: "Aucun document n’est encore préparé", "No document has been prepared yet";
+    meaning_ready: "Documents préparés :", "Documents prepared:";
+    meaning_failed: "Le module de recherche par le sens ne répond pas. Réinstallez-le.", "The search by meaning module is not responding. Reinstall it.";
+    search_meaning: "Chercher par le sens", "Search by meaning";
+    set_meaning: "Permettre la recherche par le sens (« sens facture du garage »)", "Allow search by meaning (“meaning car repair bill”)";
+    set_meaning_help: "Dans les dossiers ci-dessus. Volt prépare les documents en arrière-plan, sur secteur seulement ; cela peut prendre des heures la première fois. Tout reste sur cet ordinateur. Demande le module séparé « volt-sense ».", "In the folders above. Volt prepares the documents in the background, only on mains power; this can take hours the first time. Everything stays on this computer. Needs the separate “volt-sense” module.";
+    set_meaning_missing: "Le module « volt-sense » n’est pas installé. Téléchargez-le sur la page des versions de Volt.", "The “volt-sense” module is not installed. Download it from the Volt releases page.";
     tag_window: "Fenêtre", "Window";
     tag_bookmark: "Favori", "Bookmark";
     tag_game: "Jeu", "Game";

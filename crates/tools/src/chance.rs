@@ -77,6 +77,7 @@ pub fn password(text: &str, context: &Context) -> Vec<Line> {
                 subtitle: format!("{about} · {len}"),
                 act: Act::CopySecret(word),
                 swatch: None,
+                emoji: None,
             }
         })
         .into()

@@ -14,6 +14,7 @@ pub mod hotkey;
 pub mod lang;
 pub mod number;
 pub mod secret;
+pub mod sense;
 pub mod snippets;
 pub mod text;
 pub mod units;

@@ -39,7 +39,10 @@ jobs:
           cd dist
           test -f "volt-$version-setup.exe"
           test -f "volt-$version-portable.zip"
+          test -f "volt-$version-sense-setup.exe"
+          test -f "volt-$version-sense-portable.zip"
           sha256sum --check SHA256SUMS.txt
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Volt $version" --notes-file "../$notes" \
-            "volt-$version-setup.exe" "volt-$version-portable.zip" SHA256SUMS.txt
+            "volt-$version-setup.exe" "volt-$version-portable.zip" \
+            "volt-$version-sense-setup.exe" "volt-$version-sense-portable.zip" SHA256SUMS.txt

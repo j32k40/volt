@@ -10,6 +10,8 @@ mod live;
 #[cfg(windows)]
 mod names;
 #[cfg(windows)]
+mod sense;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod storage;

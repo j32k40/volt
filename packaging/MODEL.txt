@@ -1,0 +1,10 @@
+model.onnx, tokenizer.json
+
+Granite Embedding 97M Multilingual R2, by IBM.
+https://huggingface.co/ibm-granite/granite-embedding-97m-multilingual-r2
+Revision d0638e6c9b1f30388df3fd3187951b547c422883
+Licensed under the Apache License, Version 2.0. The text of this license is in
+THIRD-PARTY-LICENSES.html.
+
+model.onnx was modified for Volt: weights reduced from 8 to 7 bits, and products of
+computed values changed to floating point. See packaging/modele.py in the source code.

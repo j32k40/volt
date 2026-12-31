@@ -2,12 +2,13 @@
 //! icônes, la liste des applis, les lancements et le contenu ont chacun le leur.
 
 use crate::content::{Content, Wanted};
-use crate::live::Tools;
+use crate::live::{self, Tools};
 use crate::names::Names;
+use crate::sense::Sense;
 use crate::storage::Storage;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use volt::engine::{
@@ -32,6 +33,11 @@ const APPS_MAX_AGE: Duration = Duration::from_secs(60);
 /// Une ou deux lettres se trouvent dans presque tous les documents.
 const MIN_CONTENT_QUERY: usize = 3;
 
+/// Une phrase n'est comprise qu'une fois finie : attendre une pause dans la frappe évite de
+/// calculer chaque lettre.
+const TYPING_PAUSE: Duration = Duration::from_millis(300);
+/// Le modèle reste chargé ce temps après une recherche par le sens.
+const KEEP_SENSE: Duration = Duration::from_secs(120);
 /// Attente au plus du texte d'une image copiée.
 const IMAGE_TIME: Duration = Duration::from_secs(20);
 
@@ -133,7 +139,8 @@ pub fn start(
         .content_index()
         .map(|index| {
             let data = storage.data().to_owned();
-            Content::start(data, index, storage.extractor(), (&config).into())
+            let sense = Sense::new(storage.sense(), storage.vectors());
+            Content::start(data, index, storage.extractor(), sense, (&config).into())
         })
         .transpose()?;
     let (tx, rx) = channel();
@@ -192,6 +199,39 @@ pub fn start(
             }
         })?
     };
+    let meaning = {
+        let (content, latest, answers) = (content.clone(), latest.clone(), tx.clone());
+        thread("volt-meaning", move |queries: Receiver<MeaningQuery>| {
+            let mut helper = None;
+            loop {
+                let next = match helper {
+                    None => queries.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    Some(_) => queries.recv_timeout(KEEP_SENSE),
+                };
+                let (n, text, texts) = match next {
+                    Ok(query) => query,
+                    Err(RecvTimeoutError::Timeout) => {
+                        // Rend la mémoire du modèle.
+                        helper = None;
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
+                std::thread::sleep(TYPING_PAUSE);
+                let Some(content) = content.as_ref().filter(|_| latest.is(n)) else {
+                    continue;
+                };
+                if helper.is_none() {
+                    helper = content.start_sense();
+                }
+                let found = helper.as_mut().and_then(|h| content.meaning(&text, h));
+                if found.is_none() {
+                    helper = None;
+                }
+                let _ = answers.send(Request::Live(n, live::meaning(found, texts)));
+            }
+        })?
+    };
     let usage = storage.usage();
     let mut worker = Worker {
         storage,
@@ -208,6 +248,7 @@ pub fn start(
         shell,
         passages,
         live,
+        meaning,
         timers: Vec::new(),
         next_timer: 0,
         last: Search::default(),
@@ -248,6 +289,8 @@ fn thread<T: Send + 'static>(
 /// Saisie à soumettre aux extensions, avec celles que l'utilisateur refuse.
 type Query = (u64, String, Vec<String>, &'static Texts);
 
+type MeaningQuery = (u64, String, &'static Texts);
+
 struct Worker {
     storage: Storage,
     config: Config,
@@ -264,6 +307,7 @@ struct Worker {
     shell: Sender<Errand>,
     passages: Sender<(u64, String)>,
     live: Sender<Query>,
+    meaning: Sender<MeaningQuery>,
     timers: Vec<Running>,
     next_timer: u64,
     last: Search,
@@ -487,6 +531,13 @@ impl Worker {
         let text = &self.last.text;
         if !text.trim().is_empty() {
             let disabled = self.config.disabled_tools.clone();
+            if let Some((tool, rest)) = volt_tools::called(text, &disabled)
+                && tool.id == "meaning"
+                && self.config.meaning
+                && rest.chars().count() >= MIN_CONTENT_QUERY
+            {
+                let _ = self.meaning.send((n, rest.to_owned(), self.texts));
+            }
             let _ = self.live.send((n, text.clone(), disabled, self.texts));
         }
         if text.trim().chars().count() >= MIN_CONTENT_QUERY {
@@ -651,6 +702,7 @@ fn load_icon(key: &IconKey) -> Result<Icon> {
         IconKey::Program(path) => icon::of_program(path, ICON_SIZE),
         IconKey::Type(extension) => icon::of_type(extension),
         IconKey::Folder => icon::of_folder(),
+        IconKey::Emoji(emoji) => icon::of_emoji(emoji, 56),
         IconKey::Color(color) => {
             const SIDE: u32 = 28;
             let [_, r, g, b] = color.to_be_bytes();

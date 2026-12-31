@@ -137,7 +137,10 @@ pub fn kaomoji(text: &str, context: &Context) -> Vec<Line> {
     FACES
         .iter()
         .filter(|(_, fr, en)| fold(fr).contains(&wanted) || en.contains(&wanted))
-        .map(|(face, fr, en)| Line::copy(*face, context.say(fr, en)))
+        .map(|(face, fr, en)| Line {
+            act: crate::Act::Paste((*face).into()),
+            ..Line::copy(*face, context.say(fr, en))
+        })
         .collect()
 }
 

@@ -46,6 +46,9 @@ de l'IA pour cette fonction seulement.
 - Traitement entièrement local, sans connexion réseau, facultatif.
 - Conception : [CONCEPTION-1.4.md](CONCEPTION-1.4.md).
 
+Avec elle, à la demande de l'utilisateur : une trentaine d'extensions intégrées, inspirées de
+Flow Launcher.
+
 ## Conditions de passage à la version suivante
 
 Toutes sont obligatoires :
@@ -69,4 +72,4 @@ construite sur une base cassée.
 | v1.1 | relectures faites |
 | v1.2 | à faire |
 | v1.3 | à faire |
-| v1.4 | conception et socle |
+| v1.4 | codée, essais en cours |

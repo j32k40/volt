@@ -24,11 +24,14 @@ pub struct Line {
     pub act: Act,
     /// Couleur à montrer devant la ligne, en 0xRRVVBB.
     pub swatch: Option<u32>,
+    pub emoji: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
     Copy(String),
+    /// Colle dans l'appli précédente.
+    Paste(String),
     /// Mot de passe : à copier sans qu'aucun historique ne le retienne.
     CopySecret(String),
     /// Écrit ce texte dans la barre.
@@ -45,6 +48,7 @@ impl Line {
             title,
             subtitle: subtitle.into(),
             swatch: None,
+            emoji: None,
         }
     }
 }
@@ -97,6 +101,7 @@ pub const TOOLS: &[Tool] = tools! {
     "kill" ["tuer" "kill"] "Arrêter un programme bloqué", "Stop a frozen program"; "bloc-notes", "notepad"; None;
     "bookmarks" ["fav" "bm"] "Favoris du navigateur", "Browser bookmarks"; "recettes", "recipes"; None;
     "settings" ["param" "set"] "Paramètres de Windows", "Windows settings"; "bluetooth", "bluetooth"; None;
+    "meaning" ["sens" "meaning"] "Trouver un document par son idée", "Find a document by its idea"; "facture du garage", "car repair bill"; None;
     "timer" ["minuteur" "timer"] "Minuteur", "Timer"; "10 min thé", "10 min tea"; Some(dates::timer);
     "volume" ["volume" "vol"] "Volume du son", "Sound volume"; "40", "40"; None;
     "shell" [">" "$"] "Exécuter une commande", "Run a command"; "ipconfig", "ipconfig"; None;

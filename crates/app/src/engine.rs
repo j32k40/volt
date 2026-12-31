@@ -88,6 +88,7 @@ pub enum IconKey {
     Folder,
     /// Carré de cette couleur, en 0xRRVVBB.
     Color(u32),
+    Emoji(&'static str),
 }
 
 impl IconKey {
@@ -127,6 +128,11 @@ fn has_word(name: &str, query: &str) -> bool {
     let (name, query) = (text::fold(name), text::fold(query));
     name.match_indices(&query)
         .any(|(at, _)| !name[..at].ends_with(char::is_alphanumeric))
+}
+
+fn meaning_keyword(lang: volt_core::lang::Lang) -> &'static str {
+    let tool = volt_tools::TOOLS.iter().find(|t| t.id == "meaning");
+    tool.map_or("sens", |t| t.keyword(lang))
 }
 
 fn is_long(name: &str) -> bool {
@@ -289,6 +295,18 @@ impl Sources<'_> {
         items.extend(items_of(typos));
         items.extend(self.passages());
 
+        // Jamais lancée d'elle-même : c'est à l'utilisateur de la demander.
+        if self.config.meaning && called.is_none() && query.split_whitespace().count() > 1 {
+            let fill = Action::Fill(format!("{} {query}", meaning_keyword(self.texts.lang)));
+            let title = format!("{} : {query}", self.texts.search_meaning);
+            items.push(self.message(
+                &text::display_safe(&title),
+                "",
+                self.texts.tag_content,
+                fill,
+            ));
+        }
+
         // Toujours en dernier : la recherche web reste accessible sans gêner.
         let fallback = web::build_url(&self.config.search_engine, query);
         items.extend(
@@ -337,6 +355,13 @@ impl Sources<'_> {
                 let title = text::display_safe(rest);
                 items.push(self.message(&title, t.run_command, t.tag_run, action));
             }
+            "meaning" if !self.config.meaning => {
+                items.push(self.message(t.meaning, t.meaning_off, t.settings, Action::Settings));
+            }
+            // Le module met un instant à répondre, plus la première fois.
+            "meaning" if !rest.is_empty() && self.live.first.is_empty() => {
+                items.push(self.message(t.meaning_wait, "", t.tag_content, Action::Nothing));
+            }
             "volume" => {
                 if let Ok(level @ 0..=100) = rest.trim_end_matches(['%', ' ']).parse::<u8>() {
                     let title = format!("{} {level} %", t.set_volume);
@@ -363,12 +388,13 @@ impl Sources<'_> {
         let t = self.texts;
         let (tag, action) = match line.act {
             Act::Copy(text) => (t.tag_copy, Action::Copy(text.into_bytes())),
+            Act::Paste(text) => (t.tag_paste, Action::Paste(text)),
             Act::CopySecret(text) => (t.tag_copy, Action::CopySecret(text)),
             Act::Fill(text) => (t.tag_tool, Action::Fill(text)),
             Act::Timer(seconds, label) => (t.tag_timer, Action::Timer(seconds, label)),
         };
         Item {
-            icon: line.swatch.map(IconKey::Color),
+            icon: (line.swatch.map(IconKey::Color)).or(line.emoji.map(IconKey::Emoji)),
             ..self.message(
                 &one_line(&line.title),
                 &one_line(&line.subtitle),
@@ -945,6 +971,49 @@ mod tests {
         assert!(matches!(first("so rust").action, Action::OpenUrl(_)));
         // Un mot-clé ordinaire dans une phrase ne gêne pas.
         assert_eq!(run("de quoi", &u)[0].tag, Lang::Fr.texts().tag_file);
+    }
+
+    #[test]
+    fn meaning_is_offered_but_never_started_alone() {
+        let texts = Lang::Fr.texts();
+        let ask = |query: &str, meaning: bool| {
+            let config = Config {
+                meaning,
+                ..Config::default()
+            };
+            Sources {
+                apps: &[],
+                config: &config,
+                usage: &Usage::default(),
+                files: &[],
+                passages: &[],
+                history: None,
+                live: &NOTHING,
+                timers: &[],
+                tools: &tools(),
+                texts,
+                now: 0,
+            }
+            .results(query)
+        };
+        let offered = Action::Fill("sens facture du garage".into());
+        assert!(
+            ask("facture du garage", true)
+                .iter()
+                .any(|i| i.action == offered)
+        );
+        assert!(
+            !ask("facture du garage", false)
+                .iter()
+                .any(|i| i.action == offered)
+        );
+        assert!(
+            !ask("facture", true)
+                .iter()
+                .any(|i| matches!(i.action, Action::Fill(_)))
+        );
+        assert_eq!(ask("sens facture", true)[0].title, texts.meaning_wait);
+        assert_eq!(ask("sens facture", false)[0].action, Action::Settings);
     }
 
     #[test]

@@ -32,6 +32,13 @@ impl Volt {
         std::fs::write(dir.join("portable.txt"), "").unwrap();
         let extractor = Path::new(env!("CARGO_BIN_EXE_volt")).with_file_name("volt-extract.exe");
         std::fs::copy(extractor, dir.join("volt-extract.exe")).unwrap();
+        // Module de la recherche par le sens, absent des essais rapides.
+        if let Some(module) = sense() {
+            std::fs::create_dir_all(dir.join("sense")).unwrap();
+            for file in ["volt-sense.exe", "model.onnx", "tokenizer.json"] {
+                std::fs::copy(module.join(file), dir.join("sense").join(file)).unwrap();
+            }
+        }
         let docs = dir.join("docs");
         std::fs::create_dir_all(&docs).unwrap();
         std::fs::write(
@@ -45,15 +52,20 @@ impl Volt {
         )
         .unwrap();
         let settings = format!(
-            "hotkey = '{HOTKEY}'\ntheme = 'dark'\nlanguage = 'fr'\nclipboard_history = true\n\
+            "meaning = {}\nhotkey = '{HOTKEY}'\ntheme = 'dark'\nlanguage = 'fr'\nclipboard_history = true\n\
              content_folders = ['{}']\n\
              [[text_shortcuts]]\nkeyword = 'cdt'\ntext = \"Cordialement,\\nZoé\"",
+            sense().is_some(),
             docs.display()
         );
         std::fs::write(dir.join("data/settings.toml"), settings).unwrap();
         let child = Command::new(dir.join("volt.exe")).spawn().unwrap();
         Self { child, dir }
     }
+}
+
+fn sense() -> Option<PathBuf> {
+    std::env::var_os("VOLT_SENSE").map(PathBuf::from)
 }
 
 impl Drop for Volt {
@@ -280,6 +292,24 @@ fn the_real_app_from_end_to_end() {
     std::thread::sleep(Duration::from_millis(500));
     save(bar, "10-ocr");
     close(bar);
+
+    // Par le sens : aucun mot de la question n'est dans le document.
+    if sense().is_some() {
+        let expected = docs.join("notes.md");
+        wait("recherche par le sens", Duration::from_secs(180), || {
+            ask(bar, hotkey, "sens grand reptile volant de la préhistoire");
+            std::thread::sleep(Duration::from_secs(3));
+            save(bar, "19-sens");
+            testing::press_hotkey(Hotkey::parse("Ctrl+Shift+C").unwrap()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            if bar.is_visible() {
+                close(bar);
+            }
+            testing::clipboard_text()
+                .eq_ignore_ascii_case(expected.to_str().unwrap())
+                .then_some(())
+        });
+    }
 
     // Extensions : celles qui calculent, puis celles qui interrogent Windows.
     for (query, name) in [

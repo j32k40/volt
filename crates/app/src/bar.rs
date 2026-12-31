@@ -71,6 +71,8 @@ struct State {
     config: RefCell<Config>,
     /// Programme du service NTFS optionnel.
     service: PathBuf,
+    /// Module de la recherche par le sens, installé à part.
+    sense: PathBuf,
     texts: Cell<&'static Texts>,
     listener: RefCell<Option<HotkeyListener>>,
     settings: RefCell<Option<Settings>>,
@@ -119,7 +121,7 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
     bar.set_rows(rows.clone().into());
     let tray = Tray::new()?;
 
-    let service = storage.service();
+    let (service, sense) = (storage.service(), storage.sense());
     let latest = Latest::default();
     let requests = worker::start(storage, config.clone(), texts, latest.clone(), |reply| {
         on_ui(move |state| state.receive(reply));
@@ -142,6 +144,7 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
         latest,
         config: RefCell::new(config),
         service,
+        sense,
         texts: Cell::new(texts),
         listener: RefCell::default(),
         settings: RefCell::default(),
@@ -288,6 +291,7 @@ impl State {
             &self.config.borrow(),
             service::is_installed(),
             self.is_dark(),
+            self.sense.is_file(),
             self.texts.get(),
             move |config, want| {
                 // D'abord ce qui peut échouer : l'accord de Windows n'est demandé qu'une fois.

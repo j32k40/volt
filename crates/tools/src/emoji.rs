@@ -47,10 +47,11 @@ pub fn search(text: &str, context: &Context) -> Vec<Line> {
                 Lang::En => en,
             };
             let line = Line {
-                title: format!("{emoji}  {name}"),
+                title: name.into(),
                 subtitle: String::new(),
-                act: Act::Copy(emoji.into()),
+                act: Act::Paste(emoji.into()),
                 swatch: None,
+                emoji: Some(emoji),
             };
             Some((rank, line))
         })
@@ -61,15 +62,20 @@ pub fn search(text: &str, context: &Context) -> Vec<Line> {
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::ask;
+    use super::*;
+    use crate::tests::context;
 
     #[test]
     fn finds_in_both_languages() {
-        assert!(ask(":fusée")[0].starts_with('🚀'));
-        assert!(ask("emoji rocket")[0].starts_with('🚀'));
-        assert!(ask(":coeur rouge")[0].starts_with('❤'));
-        assert!(ask(":anniversaire").iter().any(|e| e.starts_with('🎂')));
-        assert!(ask(":zzzzzz").is_empty());
-        assert!(ask(":visage").len() == 40);
+        let ask = |text: &str| -> Vec<&str> {
+            let found = search(text, &context());
+            found.into_iter().filter_map(|l| l.emoji).collect()
+        };
+        assert_eq!(ask("fusée")[0], "🚀");
+        assert_eq!(ask("rocket")[0], "🚀");
+        assert!(ask("coeur rouge")[0].starts_with('❤'));
+        assert!(ask("anniversaire").contains(&"🎂"));
+        assert!(ask("zzzzzz").is_empty());
+        assert_eq!(ask("visage").len(), 40);
     }
 }

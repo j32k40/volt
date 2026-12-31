@@ -7,7 +7,8 @@ Set-Location (Join-Path $PSScriptRoot '..')
 $app = "$env:LOCALAPPDATA\Programs\Volt"
 $data = "$env:LOCALAPPDATA\Volt"
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$setup = (Get-Item 'target\dist\volt-*-setup.exe').FullName
+$setup = (Get-Item 'target\dist\volt-*-setup.exe' | Where-Object Name -NotMatch 'sense').FullName
+$sense = (Get-Item 'target\dist\volt-*-sense-setup.exe').FullName
 
 function Check([string] $what, [bool] $ok) {
     if (-not $ok) { throw "ÉCHEC : $what" }
@@ -59,6 +60,10 @@ Run "$app\volt-service.exe" 'install'
 Run $setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 Check 'la mise à jour a fermé Volt' (-not (Get-Process volt -ErrorAction Ignore))
 Check 'service en marche après la mise à jour' ((Get-Service VoltNames).Status -eq 'Running')
+Run $sense '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+foreach ($file in 'volt-sense.exe', 'model.onnx', 'tokenizer.json') {
+    Check "module « sens » : $file installé" (Test-Path "$app\sense\$file")
+}
 
 # Désinstallation, Volt étant ouvert et lancé au démarrage.
 Set-ItemProperty $run Volt "`"$app\volt.exe`" --background"

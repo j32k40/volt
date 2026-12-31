@@ -20,6 +20,7 @@ const PREFIX: u64 = 8;
 /// Au-delà, le fichier est abîmé : rien d'aussi grand n'est écrit.
 const MAX_BLOCK: usize = 16 << 20;
 const BUFFER: usize = 1 << 20;
+const MAX_DIMENSION: usize = 4_096;
 
 /// Modèle qui a produit les vecteurs : ceux de deux modèles ne se comparent pas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +62,31 @@ pub struct Vectors {
 }
 
 impl Vectors {
+    /// Rouvre un fichier existant, quel que soit son modèle. `None` s'il n'y en a pas.
+    pub fn reopen(path: &Path) -> io::Result<Option<Self>> {
+        let mut head = [0; HEADER as usize];
+        let read = File::open(path).and_then(|mut file| file.read_exact(&mut head));
+        match read {
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::UnexpectedEof) => {
+                return Ok(None);
+            }
+            other => other?,
+        }
+        let (mut hash, mut size) = ([0; 32], [0; 4]);
+        hash.copy_from_slice(&head[8..40]);
+        size.copy_from_slice(&head[40..]);
+        let dimension = u32::from_le_bytes(size) as usize;
+        let model = Model { hash, dimension };
+        if header(model) != head || !(1..=MAX_DIMENSION).contains(&dimension) {
+            return Ok(None);
+        }
+        Self::open(path, model).map(Some)
+    }
+
+    pub fn model(&self) -> Model {
+        self.model
+    }
+
     /// Ouvre le fichier `path`. Il est refait s'il vient d'un autre modèle, et coupé au
     /// premier bloc abîmé.
     pub fn open(path: &Path, model: Model) -> io::Result<Self> {
@@ -458,7 +484,11 @@ mod tests {
             hash: [8; 32],
             ..MODEL
         };
-        let v = Vectors::open(&dir.path().join("sens"), other).unwrap();
+        let path = dir.path().join("sens");
+        assert_eq!(Vectors::reopen(&path).unwrap().unwrap().known().len(), 3);
+        let v = Vectors::open(&path, other).unwrap();
         assert!(v.known().is_empty());
+        assert_eq!(Vectors::reopen(&path).unwrap().unwrap().model(), other);
+        assert!(Vectors::reopen(&dir.path().join("rien")).unwrap().is_none());
     }
 }

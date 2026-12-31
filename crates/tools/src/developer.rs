@@ -116,6 +116,7 @@ pub fn json(text: &str, context: &Context) -> Vec<Line> {
                 .into(),
             act: crate::Act::Copy(wide),
             swatch: None,
+            emoji: None,
         },
     );
     lines

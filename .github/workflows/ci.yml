@@ -85,7 +85,11 @@ jobs:
         run: packaging/ocr.ps1
       - name: Bout en bout et latence, version optimisée
         timeout-minutes: 30
-        run: cargo test --release -p volt --locked --test e2e -- --nocapture
+        env:
+          VOLT_SENSE: ${{ github.workspace }}\target\package-sense\sense
+        run: |
+          cargo test --release -p volt-sense --locked -- --nocapture
+          cargo test --release -p volt --locked --test e2e -- --nocapture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

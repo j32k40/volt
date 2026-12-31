@@ -2,6 +2,7 @@
 //!
 //! Tout se passe sur un fil à part : un disque lent ne retarde pas les autres résultats.
 
+use crate::content::Meaning;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -119,6 +120,45 @@ impl Tools {
         found
             .map(|(_, id, name)| item(name, "Steam", t.tag_game, Action::Game(*id)))
             .collect()
+    }
+}
+
+/// Réponse d'une recherche par le sens, avec l'avancement tant que tout n'est pas prêt.
+pub fn meaning(answer: Option<Meaning>, t: &'static Texts) -> Live {
+    let say = |title: &str, about: &str| item(title, about, t.tag_content, Action::Nothing);
+    let Some(Meaning {
+        found,
+        ready,
+        total,
+    }) = answer
+    else {
+        return Live {
+            first: vec![say(t.meaning_failed, "")],
+            more: Vec::new(),
+        };
+    };
+    let progress = format!("{} {ready} / {total}", t.meaning_ready);
+    let mut first: Vec<Item> = found
+        .into_iter()
+        .map(|p| {
+            let path = String::from_utf8_lossy(&p.path).into_owned();
+            let name = path.rsplit('\\').next().unwrap_or(&path);
+            Item {
+                icon: Some(IconKey::of_file(name)),
+                hints: t.hints,
+                ..item(name, &p.excerpt, t.tag_content, Action::Open(p.path))
+            }
+        })
+        .collect();
+    match (first.is_empty(), ready) {
+        (true, 0) => first.push(say(t.meaning_empty, &progress)),
+        (true, _) => first.push(say(t.meaning_none, &progress)),
+        (false, _) if ready < total => first.push(say(&progress, "")),
+        _ => {}
+    }
+    Live {
+        first,
+        more: Vec::new(),
     }
 }
 
