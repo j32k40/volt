@@ -135,6 +135,31 @@ fn meaning_keyword(lang: volt_core::lang::Lang) -> &'static str {
     tool.map_or("sens", |t| t.keyword(lang))
 }
 
+/// Chemin tapé dans la barre : « C:\\… », « ~\\… », « %APPDATA%… » ou « \\\\serveur ».
+pub fn looks_like_path(query: &str) -> bool {
+    let b = query.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && is_slash(b[2]);
+    let home = b.first() == Some(&b'~') && b.get(1).is_none_or(|c| is_slash(*c));
+    let variable = query
+        .strip_prefix('%')
+        .and_then(|r| r.split_once('%'))
+        .is_some_and(|(name, _)| !name.is_empty() && !name.contains(' '));
+    drive || home || variable || query.starts_with("\\\\")
+}
+
+fn is_slash(b: u8) -> bool {
+    matches!(b, b'\\' | b'/')
+}
+
+/// Vrai si la réponse de cette extension arrive après coup.
+fn asks_windows((tool, rest): (&Tool, &str)) -> bool {
+    match tool.id {
+        "windows" | "kill" | "bookmarks" | "ssh" => true,
+        "ip" | "volume" => rest.is_empty(),
+        _ => false,
+    }
+}
+
 fn is_long(name: &str) -> bool {
     name.split_whitespace().count() > 2
 }
@@ -170,6 +195,8 @@ pub struct Live {
     pub first: Vec<Item>,
     /// Trouvées en plus, comme un favori.
     pub more: Vec<Item>,
+    /// Vrai une fois que Windows a répondu, même sans rien trouver.
+    pub done: bool,
 }
 
 /// Minuteur en cours.
@@ -204,8 +231,12 @@ pub const BROWSE_QUERY: &str = "pp ";
 const MAX_HISTORY: usize = 50;
 const MAX_CLIP: usize = 90;
 
-/// Saisies qui montrent toutes les extensions.
-const HELP: &[&str] = &["?", "aide", "help", "extensions"];
+/// Saisie qui montre toutes les extensions.
+const HELP: &str = "?";
+/// Mots qui y mènent, sans rien cacher : une appli peut porter ce nom.
+const HELP_WORDS: &[&str] = &["aide", "help", "extensions"];
+/// Une recherche par le sens plus courte n'est pas lancée.
+pub const MIN_MEANING: usize = 3;
 const MAX_PAGES: usize = 3;
 /// Une ou deux lettres désignent trop de réglages.
 const MIN_PAGE_QUERY: usize = 3;
@@ -232,35 +263,59 @@ impl Sources<'_> {
             let t = self.texts;
             items.push(self.message(t.clipboard, t.clipboard_off, t.settings, Action::Settings));
         }
-        if HELP.contains(&text::fold(query).as_str()) {
+        if query == HELP {
             return self.help();
         }
         let called = volt_tools::called(query, &self.config.disabled_tools);
+        let is_path = looks_like_path(query);
+        // Lignes qui pourraient passer devant une appli ou un fichier de ce nom.
+        let mut guesses = Vec::new();
         if let Some((tool, rest)) = called {
-            items.extend(self.tool(tool, rest));
+            let lines = self.tool(tool, rest);
+            if tool.is_common_word() {
+                guesses.extend(lines);
+            } else {
+                items.extend(lines);
+            }
         } else {
             let found = volt_tools::recognized(query, self.tools, &self.config.disabled_tools);
             items.extend(found.into_iter().map(|line| self.line(line)));
         }
         items.extend(self.live.first.iter().cloned());
+        if self.live.first.is_empty() && (is_path || called.is_some_and(asks_windows)) {
+            // Windows n'a pas encore répondu, ou n'a rien trouvé. Entrée ne doit pas envoyer
+            // un nom de serveur ou de dossier à un moteur de recherche.
+            let t = self.texts;
+            let title = if self.live.done {
+                t.nothing_found
+            } else {
+                t.one_moment
+            };
+            items.push(self.message(title, "", "", Action::Nothing));
+        }
         items.extend(self.answer(query));
         items.extend(self.text_shortcut(query));
-        items.extend(web::as_address(query).map(|url| {
+        let address = web::as_address(query).map(|url| {
             let title = format!("{} {query}", self.texts.open_address);
             self.web(&title, url)
-        }));
+        });
+        if query.contains("://") {
+            items.extend(address);
+        } else {
+            guesses.extend(address);
+        }
         let shortcut = web::match_shortcut(&self.config.web_shortcuts, query).and_then(|(s, q)| {
             Some(self.web(&format!("{} : {q}", s.name), web::build_url(&s.url, q)?))
         });
-        if shortcut.is_none() {
+        if shortcut.is_none() && called.is_none() {
             let built_in = web::match_built_in(query);
-            items.extend(built_in.map(|(name, url)| self.web(name, url)));
+            guesses.extend(built_in.map(|(name, url)| self.web(name, url)));
         }
         items.extend(shortcut);
 
         let mut ranked = self.apps_and_commands(query);
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.title.cmp(&b.1.title)));
-        let files = self.files();
+        let mut files = self.files();
         // Une faute de frappe n'est cherchée que si rien ne correspond : elle rapproche aussi
         // des mots sans rapport, comme « paie » et « Paint ». Elle passe donc après les
         // fichiers si l'un d'eux contient bien ce mot.
@@ -272,24 +327,43 @@ impl Sources<'_> {
                 ranked.append(&mut typos);
             }
         }
-        let items_of = |found: Vec<(f64, Item)>| found.into_iter().take(MAX_APPS).map(|(_, i)| i);
-        let had_apps = !ranked.is_empty();
-        items.extend(items_of(ranked));
+        let items_of = |found: Vec<(f64, Item)>| -> Vec<Item> {
+            found.into_iter().take(MAX_APPS).map(|(_, i)| i).collect()
+        };
+        let mut apps = items_of(ranked);
+        let mut pages = match called {
+            None => self.pages(query, MAX_PAGES),
+            Some(_) => Vec::new(),
+        };
+        if !guesses.is_empty() {
+            // Une appli ou un fichier qui porte vraiment ce nom reste devant.
+            let named = |list: &mut Vec<Item>| -> Vec<Item> {
+                list.extract_if(.., |i| begins_words(&i.title, query))
+                    .collect()
+            };
+            items.extend(named(&mut apps));
+            items.extend(named(&mut files));
+            items.append(&mut guesses);
+        }
+        let had_apps = !apps.is_empty();
+        items.append(&mut apps);
         // Un mot-clé seul rappelle comment s'en servir, sans cacher une appli de ce nom.
         if let Some((tool, "")) = called
             && self.live.first.is_empty()
         {
             items.push(self.reminder(tool));
         }
-        let mut pages = match called {
-            None => self.pages(query, MAX_PAGES),
-            Some(_) => Vec::new(),
-        };
-        // Un réglage passe avant les fichiers seulement si aucune appli ne porte ce nom.
-        if !had_apps {
-            items.append(&mut pages);
+        if HELP_WORDS.contains(&text::fold(query).as_str()) {
+            let title = self.texts.all_tools;
+            let fill = Action::Fill(HELP.into());
+            items.push(self.message(title, HELP, self.texts.tag_tool, fill));
         }
-        items.extend(files);
+        // Un réglage ne passe avant les fichiers que si la saisie est exactement son nom.
+        let exact = |i: &Item| text::fold(&i.title) == text::fold(query);
+        if !had_apps && pages.first().is_some_and(exact) {
+            items.push(pages.remove(0));
+        }
+        items.append(&mut files);
         items.append(&mut pages);
         items.extend(self.live.more.iter().cloned());
         items.extend(items_of(typos));
@@ -307,8 +381,10 @@ impl Sources<'_> {
             ));
         }
 
-        // Toujours en dernier : la recherche web reste accessible sans gêner.
-        let fallback = web::build_url(&self.config.search_engine, query);
+        // Toujours en dernier : la recherche web reste accessible sans gêner. Une commande, un
+        // chemin ou un mot de passe n'ont rien à y faire.
+        let private = is_path || called.is_some_and(|(tool, _)| tool.is_private());
+        let fallback = web::build_url(&self.config.search_engine, query).filter(|_| !private);
         items.extend(
             fallback.map(|url| self.web(&format!("{} : {query}", self.texts.search_web), url)),
         );
@@ -359,7 +435,11 @@ impl Sources<'_> {
                 items.push(self.message(t.meaning, t.meaning_off, t.settings, Action::Settings));
             }
             // Le module met un instant à répondre, plus la première fois.
-            "meaning" if !rest.is_empty() && self.live.first.is_empty() => {
+            "meaning"
+                if rest.chars().count() >= MIN_MEANING
+                    && self.live.first.is_empty()
+                    && !self.live.done =>
+            {
                 items.push(self.message(t.meaning_wait, "", t.tag_content, Action::Nothing));
             }
             "volume" => {
@@ -712,6 +792,7 @@ mod tests {
     const NOTHING: Live = Live {
         first: Vec::new(),
         more: Vec::new(),
+        done: false,
     };
 
     fn run(input: &str, usage: &Usage) -> Vec<Item> {
@@ -969,6 +1050,21 @@ mod tests {
             Action::OpenUrl("https://example.com".into())
         );
         assert!(matches!(first("so rust").action, Action::OpenUrl(_)));
+        assert_eq!(first("ssh prod").action, Action::Nothing);
+        assert_eq!(first(r"C:\Users\moi").action, Action::Nothing);
+        for private in [
+            "ssh prod",
+            r"C:\Users\moi",
+            r"\\serveur\a",
+            "> dir",
+            "mdp 20",
+        ] {
+            assert!(
+                !run(private, &u)
+                    .iter()
+                    .any(|i| matches!(i.action, Action::OpenUrl(_)))
+            );
+        }
         // Un mot-clé ordinaire dans une phrase ne gêne pas.
         assert_eq!(run("de quoi", &u)[0].tag, Lang::Fr.texts().tag_file);
     }
@@ -1027,5 +1123,55 @@ mod tests {
                 .iter()
                 .any(|i| i.action == Action::Fill("emoji ".into()))
         );
+    }
+
+    #[test]
+    fn a_named_app_or_file_comes_before_a_guess() {
+        let app = |name: &str| App {
+            name: name.into(),
+            id: name.into(),
+        };
+        let file = |path: &str| FileHit {
+            path: path.into(),
+            dir: false,
+            score: 4000,
+        };
+        let first = |query: &str, apps: &[App], files: &[FileHit]| {
+            let items = Sources {
+                apps,
+                config: &Config::default(),
+                usage: &Usage::default(),
+                files,
+                passages: &[],
+                history: None,
+                live: &NOTHING,
+                timers: &[],
+                tools: &tools(),
+                texts: Lang::Fr.texts(),
+                now: 0,
+            }
+            .results(query);
+            items[0].title.clone()
+        };
+        for (query, name) in [
+            ("docker desktop", "Docker Desktop"),
+            ("amazon music", "Amazon Music"),
+            ("steam link", "Steam Link"),
+            ("paint.net", "Paint.NET"),
+            ("aide", "Aide"),
+        ] {
+            assert_eq!(first(query, &[app(name)], &[]), name);
+        }
+        for (query, name) in [
+            ("documents", "Documents"),
+            ("images", "Images"),
+            ("musique", "Musique"),
+            ("x files", "X-Files.mkv"),
+            ("casse noisette", "Casse-noisette.mp3"),
+            ("uuid generator", "uuid generator.txt"),
+        ] {
+            assert_eq!(first(query, &[], &[file(name)]), name, "{query}");
+        }
+        assert_eq!(first("bluetooth", &[], &[file("Bluetooth")]), "Bluetooth");
     }
 }

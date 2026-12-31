@@ -96,7 +96,10 @@ fn draw(random: &mut Random, sets: &[&str], len: usize) -> String {
     }
 }
 
-pub fn uuid(_: &str, context: &Context) -> Vec<Line> {
+pub fn uuid(text: &str, context: &Context) -> Vec<Line> {
+    if !text.is_empty() {
+        return Vec::new();
+    }
     let mut random = Random::new(context, "uuid");
     let mut b: [u8; 16] = std::array::from_fn(|_| random.byte());
     b[6] = b[6] & 0x0F | 0x40;
@@ -206,7 +209,7 @@ mod tests {
             seen[random.below(6) as usize] += 1;
         }
         assert!(seen.iter().all(|n| (50..150).contains(n)), "{seen:?}");
-        let roll: u64 = ask("dé 3d6")[0].parse().unwrap();
+        let roll: u64 = ask("hasard 3d6")[0].parse().unwrap();
         assert!((3..=18).contains(&roll));
         assert!(["thé", "café"].contains(&ask("hasard thé, café")[0].as_str()));
         assert_eq!(ask("hasard 5 5"), ["5"]);

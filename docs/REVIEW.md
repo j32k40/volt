@@ -189,3 +189,31 @@ Le même relecteur que pour le contrôle de la v1.2. Aucun constat critique.
 | X6 | basse | le texte d'une image marquée « ne pas retenir » pouvait entrer dans l'historique | corrigé : la marque est reportée |
 | X7 | basse | image trop grande annoncée comme absente | corrigé : message propre |
 | X8 | basse | en-tête d'image lu sans fuzzing | corrigé : cible `bitmap` |
+
+# Relecture de la v1.4
+
+Un relecteur indépendant. Aucun constat critique : ni injection exploitable, ni élévation, ni
+fuite de mot de passe. L'essai Windows était vert avant cette relecture.
+
+| N° | Gravité | Constat | État |
+| --- | --- | --- | --- |
+| Y1 | haute | « docker desktop », « paint.net », « documents »… ouvraient un site ou un réglage au lieu de l'appli ou du dossier | corrigé (décision 51), exemples du relecteur dans les essais |
+| Y2 | moyenne | Entrée trop rapide après « ssh serveur » ou un chemin l'envoyait à un moteur de recherche | corrigé : ligne d'attente, et jamais de recherche web dans ces cas |
+| Y3 | moyenne | recherche par le sens en retard de 0,3 s par lettre tapée | corrigé : seule la dernière saisie est traitée |
+| Y4 | moyenne | désactiver la recherche par le sens pouvait ne rien effacer, sur batterie | corrigé : effacement immédiat, échec signalé |
+| Y5 | moyenne | modèle gardé en mémoire pendant l'attente sur batterie | corrigé |
+| Y6 | moyenne | un module compromis pouvait bloquer Volt ou remplir sa mémoire | corrigé : un fil à part, une réponse par question |
+| Y7 | moyenne | vecteurs perdus si Windows refuse de renommer le fichier | corrigé : l'ancien reste en service ; refus non reproduit |
+| Y8 | basse | favoris lus plus souvent qu'annoncé ; Steam impossible à désactiver | texte corrigé, extension `games` ajoutée |
+| Y9 | basse | guillemets perdus dans « > commande » | corrigé |
+| Y10 | basse | « Réinstallez le module » affiché à tort | corrigé |
+| Y11 | basse | « Recherche par le sens… » sans fin sous trois lettres | corrigé |
+| Y12 | basse | un minuteur prenait le clavier | corrigé (décision 52) |
+| Y13 | basse | enregistrer les réglages pouvait attendre la fin d'une recherche | corrigé |
+| Y14 | basse | un document qui fait échouer le module arrêtait la préparation | corrigé : trois essais, puis ignoré |
+| Y15 | basse | documents écartés qui prenaient la place des bons | corrigé |
+| Y16 | basse | `json` changeait les grands nombres | corrigé : recopiés tels quels |
+| Y17 | basse | accès au disque sur le fil d'interface | corrigé |
+| Y18 | basse | identifiants d'extension sensibles aux majuscules | corrigé |
+| Y19 | basse | minuteur en retard après une mise en veille ; perdu à la fermeture | veille corrigée, non vérifiée ; la fermeture est annoncée |
+| Y20 | basse | conception périmée | corrigé |

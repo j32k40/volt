@@ -159,7 +159,8 @@ pub fn open_settings_page(target: &str) -> Result<()> {
 /// Exécute la commande tapée par l'utilisateur dans une invite de commandes, qui reste
 /// ouverte. Ce texte ne doit jamais venir d'ailleurs que du clavier.
 pub fn run_typed_command(command: &str) -> Result<()> {
-    start_system("cmd.exe", &format!("/k {command}"))
+    // Avec /s, cmd retire seulement ces guillemets-ci et laisse ceux de l'utilisateur.
+    start_system("cmd.exe", &format!("/s /k \"{command}\""))
 }
 
 /// `host` vient du fichier de réglages de SSH.

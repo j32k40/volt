@@ -57,6 +57,12 @@ texts! {
     set_meaning: "Permettre la recherche par le sens (« sens facture du garage »)", "Allow search by meaning (“meaning car repair bill”)";
     set_meaning_help: "Dans les dossiers ci-dessus. Volt prépare les documents en arrière-plan, sur secteur seulement ; cela peut prendre des heures la première fois. Tout reste sur cet ordinateur. Demande le module séparé « volt-sense ».", "In the folders above. Volt prepares the documents in the background, only on mains power; this can take hours the first time. Everything stays on this computer. Needs the separate “volt-sense” module.";
     set_meaning_missing: "Le module « volt-sense » n’est pas installé. Téléchargez-le sur la page des versions de Volt.", "The “volt-sense” module is not installed. Download it from the Volt releases page.";
+    one_moment: "Un instant…", "One moment…";
+    nothing_found: "Aucun résultat", "No results";
+    all_tools: "Toutes les extensions de Volt", "All Volt extensions";
+    timer_open: "tant que Volt est ouvert", "as long as Volt is open";
+    meaning_not_ready: "L’index des documents n’est pas encore prêt", "The document index is not ready yet";
+    meaning_kept: "Les données de la recherche par le sens n’ont pas pu être effacées. Détail :", "The search by meaning data could not be deleted. Details:";
     tag_window: "Fenêtre", "Window";
     tag_bookmark: "Favori", "Bookmark";
     tag_game: "Jeu", "Game";

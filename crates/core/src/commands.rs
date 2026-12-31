@@ -85,7 +85,7 @@ impl SystemCommand {
             Self::Mute => (
                 "command:mute",
                 ["Couper ou remettre le son", "Mute or unmute"],
-                &["Muet", "Son", "Mute", "Unmute"],
+                &["Muet", "Unmute"],
             ),
             Self::VolumeUp => (
                 "command:volume-up",
@@ -100,22 +100,18 @@ impl SystemCommand {
             Self::PlayPause => (
                 "command:play-pause",
                 ["Lecture ou pause", "Play or pause"],
-                &["Pause", "Play", "Musique", "Music"],
+                &["Pause"],
             ),
-            Self::NextTrack => (
-                "command:next-track",
-                ["Morceau suivant", "Next track"],
-                &["Suivant", "Next"],
-            ),
+            Self::NextTrack => ("command:next-track", ["Morceau suivant", "Next track"], &[]),
             Self::PreviousTrack => (
                 "command:previous-track",
                 ["Morceau précédent", "Previous track"],
-                &["Précédent", "Previous"],
+                &[],
             ),
             Self::DarkMode => (
                 "command:dark-mode",
                 ["Mode sombre ou clair", "Dark or light mode"],
-                &["Mode clair", "Light mode", "Thème"],
+                &["Mode clair", "Light mode"],
             ),
         }
     }

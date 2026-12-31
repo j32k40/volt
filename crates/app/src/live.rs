@@ -6,7 +6,7 @@ use crate::content::Meaning;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use volt::engine::{Action, IconKey, Item, Live};
+use volt::engine::{Action, IconKey, Item, Live, looks_like_path};
 use volt_core::fuzzy::Fuzzy;
 use volt_core::lang::Texts;
 use volt_core::text;
@@ -67,19 +67,25 @@ impl Tools {
                 "kill" => programs(rest, t),
                 "bookmarks" => self.bookmarks(rest, MAX_ROWS, t),
                 "ssh" => hosts(rest, t),
-                "ip" => addresses(t),
+                "ip" if rest.is_empty() => addresses(t),
+                "games" => self.games(rest, MAX_ROWS, t),
                 "volume" if rest.is_empty() => volume(t),
                 _ => Vec::new(),
             };
+            // Le fil de la recherche par le sens répond lui-même.
+            live.done = tool.id != "meaning";
             return live;
         }
-        if let Some(path) = typed_path(query) {
-            live.first = folder(&path, t);
+        if looks_like_path(query) {
+            live.first = typed_path(query).map_or_else(Vec::new, |path| folder(&path, t));
+            live.done = true;
             return live;
         }
         if query.chars().count() >= MIN_QUERY {
             let on = |id: &str| !disabled.iter().any(|d| d == id);
-            live.more = self.games(query, t);
+            if on("games") {
+                live.more = self.games(query, MAX_BOOKMARKS, t);
+            }
             if on("bookmarks") {
                 live.more.extend(self.bookmarks(query, MAX_BOOKMARKS, t));
             }
@@ -107,16 +113,19 @@ impl Tools {
             .collect()
     }
 
-    fn games(&mut self, query: &str, t: &'static Texts) -> Vec<Item> {
+    fn games(&mut self, query: &str, limit: usize, t: &'static Texts) -> Vec<Item> {
         let mut fuzzy = Fuzzy::new(query);
         let mut found: Vec<_> = self
             .games
             .get(read_games)
             .iter()
-            .filter_map(|(id, name)| Some((fuzzy.score(name)?, id, name)))
+            .filter_map(|(id, name)| match query {
+                "" => Some((0, id, name)),
+                _ => Some((fuzzy.score(name)?, id, name)),
+            })
             .collect();
         found.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
-        let found = found.into_iter().take(MAX_BOOKMARKS);
+        let found = found.into_iter().take(limit);
         found
             .map(|(_, id, name)| item(name, "Steam", t.tag_game, Action::Game(*id)))
             .collect()
@@ -124,18 +133,21 @@ impl Tools {
 }
 
 /// Réponse d'une recherche par le sens, avec l'avancement tant que tout n'est pas prêt.
-pub fn meaning(answer: Option<Meaning>, t: &'static Texts) -> Live {
+pub fn meaning(answer: Meaning, t: &'static Texts) -> Live {
     let say = |title: &str, about: &str| item(title, about, t.tag_content, Action::Nothing);
-    let Some(Meaning {
-        found,
-        ready,
-        total,
-    }) = answer
-    else {
-        return Live {
-            first: vec![say(t.meaning_failed, "")],
-            more: Vec::new(),
-        };
+    let alone = |title| Live {
+        first: vec![say(title, "")],
+        done: true,
+        ..Live::default()
+    };
+    let (found, ready, total) = match answer {
+        Meaning::Found {
+            found,
+            ready,
+            total,
+        } => (found, ready, total),
+        Meaning::NotReady => return alone(t.meaning_not_ready),
+        Meaning::Broken => return alone(t.meaning_failed),
     };
     let progress = format!("{} {ready} / {total}", t.meaning_ready);
     let mut first: Vec<Item> = found
@@ -158,7 +170,8 @@ pub fn meaning(answer: Option<Meaning>, t: &'static Texts) -> Live {
     }
     Live {
         first,
-        more: Vec::new(),
+        done: true,
+        ..Live::default()
     }
 }
 

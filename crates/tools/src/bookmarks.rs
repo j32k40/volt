@@ -1,4 +1,4 @@
-//! Favoris des navigateurs et jeux Steam, d'après le contenu de leurs fichiers.
+//! Favoris des navigateurs, jeux Steam et ordinateurs connus de SSH, d'après leurs fichiers.
 
 use serde_json::Value;
 

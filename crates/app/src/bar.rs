@@ -42,6 +42,8 @@ enum Key {
     Admin,
 }
 
+/// Durée d'affichage d'un minuteur auquel personne ne touche.
+const UNTOUCHED: Duration = Duration::from_secs(60);
 /// Saisies gardées en mémoire pour être rappelées avec la flèche du haut.
 const MAX_TYPED: usize = 50;
 
@@ -66,6 +68,8 @@ struct State {
     /// Saisies validées depuis le lancement, jamais enregistrées, et rang de celle rappelée.
     typed: RefCell<Vec<String>>,
     recalled: Cell<usize>,
+    /// Minuteur arrivé à terme pendant un plein écran, à montrer à la prochaine ouverture.
+    missed: RefCell<Option<String>>,
     requests: Sender<Request>,
     latest: Latest,
     config: RefCell<Config>,
@@ -140,6 +144,7 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
         pending: RefCell::default(),
         typed: RefCell::default(),
         recalled: Cell::new(0),
+        missed: RefCell::default(),
         requests,
         latest,
         config: RefCell::new(config),
@@ -291,7 +296,7 @@ impl State {
             &self.config.borrow(),
             service::is_installed(),
             self.is_dark(),
-            self.sense.is_file(),
+            self.sense.clone(),
             self.texts.get(),
             move |config, want| {
                 // D'abord ce qui peut échouer : l'accord de Windows n'est demandé qu'une fois.
@@ -433,7 +438,28 @@ impl State {
         bar.global::<Theme>().set_dark(self.is_dark());
     }
 
+    /// Fin d'un minuteur : l'utilisateur écrit peut-être ailleurs, sa frappe y reste.
+    fn ring(self: &Rc<Self>, what: String) {
+        let quiet = self.config.borrow().quiet_in_full_screen;
+        if self.open.get() {
+            self.notice(&what);
+        } else if quiet && system::is_full_screen() {
+            self.missed.replace(Some(what));
+        } else {
+            self.appear(false);
+            self.notice(&what);
+        }
+    }
+
     fn show(self: &Rc<Self>) {
+        self.appear(true);
+        if let Some(what) = self.missed.take() {
+            self.notice(&what);
+        }
+    }
+
+    /// `focus` : prendre le clavier. Sinon, la barre se referme seule si personne n'y touche.
+    fn appear(self: &Rc<Self>, focus: bool) {
         let Some(bar) = self.bar.upgrade() else {
             return;
         };
@@ -453,16 +479,21 @@ impl State {
         }
         self.open.set(true);
         if let Some(window) = native(bar.window()) {
-            window.reveal();
+            if focus {
+                window.reveal();
+            } else {
+                window.reveal_quietly();
+            }
         }
         bar.invoke_focus_input();
         let _ = self.requests.send(Request::Opened);
         self.search(&bar.get_query());
-        self.hide_when_focus_is_lost();
+        self.hide_when_focus_is_lost((!focus).then_some(UNTOUCHED));
     }
 
     /// Ce minuteur n'existe que lorsque la barre est visible : aucun réveil au repos.
-    fn hide_when_focus_is_lost(self: &Rc<Self>) {
+    fn hide_when_focus_is_lost(self: &Rc<Self>, untouched: Option<Duration>) {
+        let start = Instant::now();
         let state = Rc::downgrade(self);
         let mut had_focus = false;
         self.blur.start(
@@ -474,7 +505,8 @@ impl State {
                     return;
                 };
                 let focus = native(bar.window()).is_some_and(Window::has_focus);
-                if had_focus && !focus {
+                let ignored = !had_focus && untouched.is_some_and(|t| start.elapsed() > t);
+                if had_focus && !focus || ignored {
                     state.hide();
                 }
                 had_focus |= focus;
@@ -563,7 +595,7 @@ impl State {
             }
             Reply::Failed(why) => self.notice(&format!("{} {why}", self.texts.get().failed)),
             Reply::Told(what) => self.notice(what),
-            Reply::Rang(what) => self.notice(&what),
+            Reply::Rang(what) => self.ring(what),
             Reply::Results { .. } | Reply::Icon(..) => {}
         }
     }

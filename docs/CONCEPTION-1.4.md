@@ -1,6 +1,6 @@
 # Volt 1.4 : recherche par le sens
 
-État : codée. Essais complets sous Windows en cours.
+État : codée, essayée sous Windows et relue.
 
 ## But
 
@@ -79,5 +79,6 @@ révision fixe et avec son empreinte vérifiée ; Volt lui-même ne télécharge
 - [x] Découpage, rangement et mise à jour des vecteurs.
 - [x] Choix du modèle et du moteur sur mesures.
 - [x] Processus isolé, réglage, affichage et installateur séparé.
-- [ ] Modèle de menace, fuzzing du fichier de vecteurs, mesures sous Windows.
-- [ ] Relecture indépendante avant publication.
+- [x] Modèle de menace, fuzzing du fichier de vecteurs, mesures sous Windows.
+- [x] Relecture indépendante (Y1 à Y20 dans [REVIEW.md](REVIEW.md)).
+- [ ] Contrôle des corrections, puis publication.

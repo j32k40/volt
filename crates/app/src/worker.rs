@@ -1,7 +1,7 @@
 //! Fils de travail. Celui de la recherche ne fait rien qui puisse le bloquer : les
 //! icônes, la liste des applis, les lancements et le contenu ont chacun le leur.
 
-use crate::content::{Content, Wanted};
+use crate::content::{Content, Meaning, Wanted};
 use crate::live::{self, Tools};
 use crate::names::Names;
 use crate::sense::Sense;
@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use volt::engine::{
-    Action, FILE_CANDIDATES, FileHit, IconKey, Item, Live, Passage, Running, Sources,
+    Action, FILE_CANDIDATES, FileHit, IconKey, Item, Live, MIN_MEANING, Passage, Running, Sources,
 };
 use volt_core::apps::App;
 use volt_core::config::Config;
@@ -192,7 +192,7 @@ pub fn start(
             for (n, text, disabled, texts) in queries {
                 if latest.is(n) {
                     let found = tools.answer(&text, &disabled, texts);
-                    if !found.first.is_empty() || !found.more.is_empty() {
+                    if found.done || !found.first.is_empty() || !found.more.is_empty() {
                         let _ = answers.send(Request::Live(n, found));
                     }
                 }
@@ -208,7 +208,7 @@ pub fn start(
                     None => queries.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     Some(_) => queries.recv_timeout(KEEP_SENSE),
                 };
-                let (n, text, texts) = match next {
+                let (mut n, mut text, texts) = match next {
                     Ok(query) => query,
                     Err(RecvTimeoutError::Timeout) => {
                         // Rend la mémoire du modèle.
@@ -217,15 +217,24 @@ pub fn start(
                     }
                     Err(RecvTimeoutError::Disconnected) => return,
                 };
-                std::thread::sleep(TYPING_PAUSE);
+                // Seule la dernière saisie compte, une fois la frappe finie.
+                loop {
+                    std::thread::sleep(TYPING_PAUSE);
+                    match queries.try_iter().last() {
+                        Some(newer) => (n, text, _) = newer,
+                        None => break,
+                    }
+                }
                 let Some(content) = content.as_ref().filter(|_| latest.is(n)) else {
                     continue;
                 };
                 if helper.is_none() {
                     helper = content.start_sense();
                 }
-                let found = helper.as_mut().and_then(|h| content.meaning(&text, h));
-                if found.is_none() {
+                let found = helper
+                    .as_mut()
+                    .map_or(Meaning::Broken, |h| content.meaning(&text, h));
+                if matches!(found, Meaning::Broken) {
                     helper = None;
                 }
                 let _ = answers.send(Request::Live(n, live::meaning(found, texts)));
@@ -403,22 +412,22 @@ impl Worker {
         }
     }
 
-    /// Chaque minuteur dort sur son propre fil : rien ne se réveille entre-temps.
+    /// Chaque minuteur dort sur son propre fil. Il vérifie l'heure chaque minute : le temps
+    /// passé en veille compte aussi. Sans minuteur, rien ne se réveille.
     fn start_timer(&mut self, seconds: u32, label: String) {
         let id = self.next_timer;
         self.next_timer += 1;
         let requests = self.requests.clone();
+        let due = now() + u64::from(seconds);
         let wait = move || {
-            std::thread::sleep(Duration::from_secs(seconds.into()));
+            while let Some(left @ 1..) = due.checked_sub(now()) {
+                std::thread::sleep(Duration::from_secs(left.min(60)));
+            }
             let _ = requests.send(Request::Rang(id));
         };
         let thread = std::thread::Builder::new().name("volt-timer".into());
         match thread.stack_size(64 << 10).spawn(wait) {
-            Ok(_) => self.timers.push(Running {
-                id,
-                label,
-                due: now() + u64::from(seconds),
-            }),
+            Ok(_) => self.timers.push(Running { id, label, due }),
             Err(e) => (self.reply)(Reply::Failed(e.to_string())),
         }
     }
@@ -449,6 +458,12 @@ impl Worker {
         };
         if let Err(why) = saved.and(applied) {
             (self.reply)(Reply::Failed(why));
+        }
+        if self.config.meaning
+            && !config.meaning
+            && let Some(Err(e)) = self.content.as_ref().map(Content::forget_meaning)
+        {
+            (self.reply)(Reply::Failed(format!("{} {e}", texts.meaning_kept)));
         }
         let texts_changed = config.text_shortcuts != self.config.text_shortcuts;
         self.config = config;
@@ -534,7 +549,7 @@ impl Worker {
             if let Some((tool, rest)) = volt_tools::called(text, &disabled)
                 && tool.id == "meaning"
                 && self.config.meaning
-                && rest.chars().count() >= MIN_CONTENT_QUERY
+                && rest.chars().count() >= MIN_MEANING
             {
                 let _ = self.meaning.send((n, rest.to_owned(), self.texts));
             }

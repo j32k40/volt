@@ -63,11 +63,16 @@ impl Sense {
     }
 
     /// Efface tout ce qui a été préparé.
-    pub fn forget(&self) {
+    pub fn forget(&self) -> std::io::Result<()> {
         *self.lock() = None;
-        if let Some(file) = &self.file {
-            let _ = std::fs::remove_file(file);
-            let _ = std::fs::remove_file(file.with_extension("new"));
-        }
+        let remove = |path: &Path| match std::fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        let copy = remove(&file.with_extension("new"));
+        remove(file).and(copy)
     }
 }

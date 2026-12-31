@@ -25,9 +25,9 @@ fuzz_target!(|data: &[u8]| {
         std::fs::write(&path, content).unwrap();
         if let Some(vectors) = Vectors::reopen(&path).unwrap() {
             let query = vec![1.0; vectors.model().dimension];
-            vectors.nearest(&query, 5, -1.0).unwrap();
+            vectors.nearest(&query, 5, -1.0, &|_, _| true).unwrap();
             vectors.retain(|path, _| path.len() % 2 == 0).unwrap();
-            vectors.nearest(&query, 5, -1.0).unwrap();
+            vectors.nearest(&query, 5, -1.0, &|_, _| true).unwrap();
         }
     }
 });

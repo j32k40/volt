@@ -347,7 +347,11 @@ pub fn timer(text: &str, context: &Context) -> Vec<Line> {
     let label = if rest.is_empty() { &shown } else { rest };
     vec![Line {
         title: format!("{} : {label}", context.say("Prévenir", "Remind me")),
-        subtitle: format!("{} {shown}", context.say("Dans", "In")),
+        subtitle: format!(
+            "{} {shown}, {}",
+            context.say("Dans", "In"),
+            context.lang.texts().timer_open
+        ),
         act: Act::Timer(seconds, label.to_owned()),
         swatch: None,
         emoji: None,

@@ -96,7 +96,7 @@ const BUILT_IN: &[[&str; 3]] = &[
         "https://www.perplexity.ai/search?q={q}",
     ],
     ["reddit", "Reddit", "https://www.reddit.com/search/?q={q}"],
-    ["x", "X", "https://x.com/search?q={q}"],
+    ["twitter", "X", "https://x.com/search?q={q}"],
     ["bsky", "Bluesky", "https://bsky.app/search?q={q}"],
     [
         "insta",

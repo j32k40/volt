@@ -13,8 +13,10 @@ use std::time::{Duration, Instant};
 use volt::engine::Passage;
 use volt_core::config::Config;
 use volt_core::extraction::{Extracted, Kind, Unavailable};
-use volt_index_content::meaning;
-use volt_index_content::{ContentIndex, Images, Outcome, Scope, Step, concerns, is_inside, sync};
+use volt_index_content::meaning::{self, At, Progress};
+use volt_index_content::{
+    ContentHit, ContentIndex, Images, Outcome, Scope, Step, concerns, is_inside, sync,
+};
 use volt_platform_windows::drives::{self, Event, Watch, Watcher};
 use volt_platform_windows::sandbox::{Extractor, Failure, Helper, Limits};
 use volt_platform_windows::{system, volumes};
@@ -130,59 +132,78 @@ impl Content {
         self.sense.start(false)
     }
 
-    /// Documents proches d'une idée. `None` si le module ne répond plus.
-    pub fn meaning(&self, query: &str, helper: &mut Helper) -> Option<Meaning> {
-        let index = self.index.get()?;
-        let vectors = self.sense.vectors(helper)?;
-        let vector = helper.embed(&[query]).ok()?.pop()?;
-        let folders = self.folders.read().unwrap_or_else(|e| e.into_inner());
-        let roots: Vec<Vec<u8>> = folders
-            .iter()
-            .map(|f| volt_index_names::scan::to_bytes(f.as_os_str()))
-            .collect();
-        let found = meaning::search(index, &vectors, &vector, MAX_PASSAGES, MIN_LIKENESS).ok()?;
-        Some(Meaning {
-            found: found
-                .into_iter()
-                .filter(|h| roots.iter().any(|r| is_inside(&h.path, r)))
-                .map(|h| Passage {
-                    path: h.path,
-                    excerpt: h.excerpt,
-                })
-                .collect(),
+    /// Documents proches d'une idée.
+    pub fn meaning(&self, query: &str, helper: &mut Helper) -> Meaning {
+        let Some(index) = self.index.get() else {
+            return Meaning::NotReady;
+        };
+        let Some(vectors) = self.sense.vectors(helper) else {
+            return Meaning::NotReady;
+        };
+        let Some(vector) = helper.embed(&[query]).ok().and_then(|mut v| v.pop()) else {
+            return Meaning::Broken;
+        };
+        let roots = self.roots();
+        let keep = |path: &[u8]| roots.iter().any(|r| is_inside(path, r));
+        let found = meaning::search(index, &vectors, &vector, MAX_PASSAGES, MIN_LIKENESS, &keep);
+        let Ok(found) = found else {
+            return Meaning::NotReady;
+        };
+        Meaning::Found {
+            found: found.into_iter().map(passage).collect(),
             ready: vectors.known().len() as u64,
             total: index.len(),
-        })
+        }
+    }
+
+    /// Efface ce qui a été préparé pour la recherche par le sens.
+    pub fn forget_meaning(&self) -> std::io::Result<()> {
+        self.sense.forget()
+    }
+
+    /// Copie de la liste : la garder verrouillée bloquerait les réglages.
+    fn roots(&self) -> Vec<Vec<u8>> {
+        let folders = self.folders.read().unwrap_or_else(|e| e.into_inner());
+        folders
+            .iter()
+            .map(|f| volt_index_names::scan::to_bytes(f.as_os_str()))
+            .collect()
     }
 
     pub fn search(&self, query: &str) -> Vec<Passage> {
-        let folders = self.folders.read().unwrap_or_else(|e| e.into_inner());
-        let Some(index) = self.index.get().filter(|_| !folders.is_empty()) else {
+        let roots = self.roots();
+        let Some(index) = self.index.get().filter(|_| !roots.is_empty()) else {
             return Vec::new();
         };
-        let roots: Vec<Vec<u8>> = folders
-            .iter()
-            .map(|f| volt_index_names::scan::to_bytes(f.as_os_str()))
-            .collect();
         index
             .search(query, MAX_PASSAGES)
             .unwrap_or_default()
             .into_iter()
             .filter(|h| roots.iter().any(|r| is_inside(&h.path, r)))
-            .map(|h| Passage {
-                path: h.path,
-                excerpt: h.excerpt,
-            })
+            .map(passage)
             .collect()
     }
 }
 
+fn passage(hit: ContentHit) -> Passage {
+    Passage {
+        path: hit.path,
+        excerpt: hit.excerpt,
+    }
+}
+
 /// Réponse d'une recherche par le sens.
-pub struct Meaning {
-    pub found: Vec<Passage>,
-    /// Documents préparés, sur tous ceux de l'index.
-    pub ready: u64,
-    pub total: u64,
+pub enum Meaning {
+    Found {
+        found: Vec<Passage>,
+        /// Documents préparés, sur tous ceux de l'index.
+        ready: u64,
+        total: u64,
+    },
+    /// L'index ou les vecteurs ne sont pas encore ouverts.
+    NotReady,
+    /// Le module ne démarre pas, ou ne répond plus.
+    Broken,
 }
 
 /// Ce qui s'est passé depuis le début de la dernière mise à jour.
@@ -231,6 +252,10 @@ impl Service {
         self.watch(&wanted.folders, &mut watchers);
         let mut cleaned = false;
         loop {
+            // Avant tout : la suite peut attendre des heures, par exemple sur batterie.
+            if !wanted.meaning {
+                let _ = self.sense.forget();
+            }
             let news = RefCell::new(News::default());
             let images_since = Cell::new(None);
             let go_on = |step| {
@@ -261,9 +286,7 @@ impl Service {
             let synced = sync(index, scope, &extract, &go_on);
             let done = synced.is_ok_and(|r| r.outcome != Outcome::Interrupted);
             cleaned |= done;
-            if !wanted.meaning {
-                self.sense.forget();
-            } else if done {
+            if done && wanted.meaning {
                 self.prepare(index, &news);
             }
             let mut news = news.into_inner();
@@ -296,11 +319,21 @@ impl Service {
         };
         let helper = RefCell::new(first);
         let since = Instant::now();
-        let go_on = || {
-            // Un document qui change passe avant, comme pour les images.
-            self.may_continue(news) && !(news.borrow().changed && since.elapsed() >= IMAGES_TURN)
+        let go_on = |at| {
+            // Sur batterie, l'attente peut durer : le modèle rend sa mémoire.
+            if system::on_battery() {
+                *helper.borrow_mut() = None;
+            }
+            // Un document qui change passe avant, comme pour les images, mais sans perdre
+            // celui en cours.
+            let must_yield =
+                at == At::Document && news.borrow().changed && since.elapsed() >= IMAGES_TURN;
+            !must_yield && self.may_continue(news)
         };
+        // Vrai si le module tournait : c'est alors le document qui l'a fait échouer.
+        let blame = Cell::new(false);
         let embed = |texts: &[&str]| {
+            blame.set(false);
             let mut helper = helper.borrow_mut();
             if helper.is_none() {
                 *helper = self.sense.start(true);
@@ -312,10 +345,28 @@ impl Service {
                 news.borrow_mut().changed = true;
                 return None;
             }
-            running.embed(texts).ok()
+            blame.set(true);
+            let found = running.embed(texts).ok();
+            if found.is_none() {
+                *helper = None;
+            }
+            found
         };
+        let mut tries: HashMap<Vec<u8>, u8> = HashMap::new();
         // Ce qui manque encore sera repris au prochain changement, ou au prochain lancement.
-        let _ = meaning::prepare(index, &vectors, &embed, &go_on);
+        while let Ok(Progress::Failed(path, stamp)) =
+            meaning::prepare(index, &vectors, &embed, &go_on)
+        {
+            if !blame.get() {
+                return;
+            }
+            let count = tries.entry(path.clone()).or_default();
+            *count += 1;
+            // Retenu sans passage : il ne bloque plus les suivants.
+            if *count >= MAX_TRIES && vectors.put(&path, stamp, &[]).is_err() {
+                return;
+            }
+        }
     }
 
     fn lacks_ocr(&self) -> bool {

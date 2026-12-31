@@ -100,11 +100,12 @@ pub const TOOLS: &[Tool] = tools! {
     "windows" ["fen" "win"] "Aller à une fenêtre ouverte", "Switch to an open window"; "chrome", "chrome"; None;
     "kill" ["tuer" "kill"] "Arrêter un programme bloqué", "Stop a frozen program"; "bloc-notes", "notepad"; None;
     "bookmarks" ["fav" "bm"] "Favoris du navigateur", "Browser bookmarks"; "recettes", "recipes"; None;
+    "games" ["jeu" "game"] "Jeux Steam installés", "Installed Steam games"; "portal", "portal"; None;
     "settings" ["param" "set"] "Paramètres de Windows", "Windows settings"; "bluetooth", "bluetooth"; None;
     "meaning" ["sens" "meaning"] "Trouver un document par son idée", "Find a document by its idea"; "facture du garage", "car repair bill"; None;
     "timer" ["minuteur" "timer"] "Minuteur", "Timer"; "10 min thé", "10 min tea"; Some(dates::timer);
     "volume" ["volume" "vol"] "Volume du son", "Sound volume"; "40", "40"; None;
-    "shell" [">" "$"] "Exécuter une commande", "Run a command"; "ipconfig", "ipconfig"; None;
+    "shell" [">"] "Exécuter une commande", "Run a command"; "ipconfig", "ipconfig"; None;
     "ssh" ["ssh"] "Connexion SSH enregistrée", "Saved SSH connection"; "serveur", "server"; None;
     "ip" ["ip"] "Adresses IP de cet ordinateur", "IP addresses of this computer"; "", ""; None;
     "emoji" ["emoji" ":"] "Trouver un emoji", "Find an emoji"; "fusée", "rocket"; Some(emoji::search);
@@ -114,11 +115,11 @@ pub const TOOLS: &[Tool] = tools! {
     "color" ["couleur" "color"] "Convertir une couleur", "Convert a color"; "#ff8800", "#ff8800"; Some(color::convert);
     "password" ["mdp" "password" "pwd"] "Mot de passe au hasard", "Random password"; "20", "20"; Some(chance::password);
     "uuid" ["uuid" "guid"] "Identifiant unique (UUID)", "Unique identifier (UUID)"; "", ""; Some(chance::uuid);
-    "random" ["hasard" "random" "de" "dice" "roll"] "Dé, nombre ou choix au hasard", "Dice, number or choice"; "2d6", "2d6"; Some(chance::random);
+    "random" ["hasard" "random" "dice" "roll"] "Dé, nombre ou choix au hasard", "Dice, number or choice"; "2d6", "2d6"; Some(chance::random);
     "case" ["casse" "textcase"] "Changer les majuscules", "Change letter case"; "Mon texte", "My text"; Some(texts::case);
     "count" ["compter" "wordcount"] "Compter les mots et les lettres", "Count words and letters"; "un deux trois", "one two three"; Some(texts::count);
     "lorem" ["lorem"] "Faux texte", "Placeholder text"; "2", "2"; Some(texts::lorem);
-    "char" ["unicode" "char"] "Code d’un caractère", "Character code"; "é", "é"; Some(texts::character);
+    "char" ["unicode"] "Code d’un caractère", "Character code"; "é", "é"; Some(texts::character);
     "roman" ["romain" "roman"] "Chiffres romains", "Roman numerals"; "2026", "2026"; Some(texts::roman);
     "kaomoji" ["kaomoji"] "Visages en texte", "Text faces"; "", ""; Some(texts::kaomoji);
     "base" ["base" "hex" "bin"] "Binaire, octal, hexadécimal", "Binary, octal, hexadecimal"; "255", "255"; Some(developer::base);
@@ -131,6 +132,20 @@ pub const TOOLS: &[Tool] = tools! {
 };
 
 impl Tool {
+    /// Vrai si le mot-clé commence aussi des noms ordinaires, et que l'extension répond à
+    /// n'importe quelle suite.
+    pub fn is_common_word(&self) -> bool {
+        ["case", "count", "url", "hash", "base64"].contains(&self.id)
+    }
+
+    /// Vrai si ce qui suit le mot-clé ne doit pas être proposé à un moteur de recherche.
+    pub fn is_private(&self) -> bool {
+        let private = [
+            "shell", "ssh", "kill", "password", "hash", "base64", "jwt", "json",
+        ];
+        private.contains(&self.id)
+    }
+
     pub fn title(&self, lang: Lang) -> &'static str {
         self.title[lang as usize]
     }

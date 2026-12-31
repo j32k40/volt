@@ -95,31 +95,73 @@ pub fn hash(text: &str, _: &Context) -> Vec<Line> {
     ]
 }
 
+/// Réécrit un JSON valide. Les valeurs sont recopiées telles quelles : un nombre à trente
+/// chiffres les garde tous. `None` s'il est invalide.
+fn reformat(text: &str, wide: bool) -> Option<String> {
+    serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;
+    let mut out = String::with_capacity(text.len());
+    let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
+    let line = |out: &mut String, depth: usize| {
+        if wide {
+            out.push('\n');
+            out.extend(std::iter::repeat_n("  ", depth));
+        }
+    };
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            out.push(c);
+            quoted = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+            continue;
+        }
+        match c {
+            '"' => {
+                quoted = true;
+                out.push(c);
+            }
+            ' ' | '\t' | '\n' | '\r' => {}
+            '{' | '[' => {
+                out.push(c);
+                while chars.next_if(|c| c.is_ascii_whitespace()).is_some() {}
+                if let Some(end) = chars.next_if(|c| matches!(c, '}' | ']')) {
+                    out.push(end);
+                } else {
+                    depth += 1;
+                    line(&mut out, depth);
+                }
+            }
+            '}' | ']' => {
+                depth = depth.saturating_sub(1);
+                line(&mut out, depth);
+                out.push(c);
+            }
+            ',' => {
+                out.push(c);
+                line(&mut out, depth);
+            }
+            ':' if wide => out.push_str(": "),
+            _ => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 pub fn json(text: &str, context: &Context) -> Vec<Line> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+    let (Some(wide), Some(compact)) = (reformat(text, true), reformat(text, false)) else {
         return Vec::new();
     };
-    let wide = serde_json::to_string_pretty(&value).unwrap_or_default();
-    let mut lines = vec![Line::copy(
-        value.to_string(),
-        context.say("Compact", "Compact"),
-    )];
-    lines.insert(
-        0,
-        Line {
-            title: value.to_string(),
-            subtitle: context
-                .say(
-                    "Mis en forme, sur plusieurs lignes",
-                    "Formatted, on several lines",
-                )
-                .into(),
-            act: crate::Act::Copy(wide),
-            swatch: None,
-            emoji: None,
-        },
+    let about = context.say(
+        "Mis en forme, sur plusieurs lignes",
+        "Formatted, on several lines",
     );
-    lines
+    vec![
+        Line {
+            act: crate::Act::Copy(wide),
+            ..Line::copy(compact.clone(), about)
+        },
+        Line::copy(compact, context.say("Compact", "Compact")),
+    ]
 }
 
 pub fn jwt(text: &str, context: &Context) -> Vec<Line> {
@@ -129,8 +171,7 @@ pub fn jwt(text: &str, context: &Context) -> Vec<Line> {
     };
     let read = |part: &str| -> Option<String> {
         let bytes = URL_SAFE_NO_PAD.decode(part.trim_end_matches('=')).ok()?;
-        let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-        Some(value.to_string())
+        reformat(std::str::from_utf8(&bytes).ok()?, false)
     };
     let (Some(head), Some(body)) = (read(head), read(body)) else {
         return Vec::new();
@@ -227,6 +268,7 @@ const CODES: &[(u16, &str, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    use super::reformat;
     use crate::tests::ask;
 
     #[test]
@@ -259,6 +301,11 @@ mod tests {
     fn json_and_tokens() {
         assert_eq!(ask(r#"json {"b": 1, "a": [2]}"#)[1], r#"{"b":1,"a":[2]}"#);
         assert!(ask("json {").is_empty());
+        let exact = r#"{"id":12345678901234567890123,"x":1.10,"t":"a \\\" , { b","v":[],"o":{}}"#;
+        assert_eq!(reformat(exact, false).unwrap(), exact);
+        let wide = reformat(exact, true).unwrap();
+        assert!(wide.starts_with("{\n  \"id\": 12345678901234567890123,\n  \"x\": 1.10,"));
+        assert_eq!(reformat(&wide, false).unwrap(), exact);
         let token = "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.x";
         assert_eq!(ask(token), [r#"{"sub":"123"}"#, r#"{"alg":"HS256"}"#]);
         assert_eq!(ask("http 404"), ["404 Not Found"]);

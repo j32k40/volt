@@ -228,8 +228,11 @@ Risque : exécuter ce que l'utilisateur n'a pas demandé, ou lire plus que néce
   correspond encore au même programme.
 - « Ouvrir en administrateur » passe par l'accord habituel de Windows (UAC). Volt lui-même
   n'est jamais élevé.
-- Les favoris des navigateurs sont lus à la demande et gardés en mémoire, jamais
-  enregistrés. Seules les adresses `http` et `https` sont montrées.
+- Les favoris des navigateurs sont lus dès une recherche de trois lettres, au plus une fois par
+  minute, et gardés en mémoire, jamais enregistrés. Seules les adresses `http` et `https` sont
+  montrées. L'extension `bookmarks` se désactive dans les réglages.
+- Une commande, un chemin, un nom SSH ou un mot de passe tapés dans la barre ne sont jamais
+  proposés à un moteur de recherche.
 - Les mots de passe proposés viennent du hasard de Windows. Ils sont copiés avec les marques
   qui demandent aux historiques de ne pas les retenir : un programme qui les ignore les verra.
 - Un dossier tapé dans la barre n'est lu que sur une lettre de lecteur. Un lecteur réseau
@@ -246,10 +249,11 @@ Risque : texte hostile qui exploite le modèle ; vecteurs qui trahissent un docu
 - Contrairement à l'extracteur, un même processus voit plusieurs documents à la suite. Un
   texte qui en prendrait le contrôle pourrait fausser les vecteurs suivants, sans pouvoir
   rien envoyer ni écrire.
-- Chaque réponse est vérifiée : nombre, taille, valeurs finies. Un module muet est arrêté.
+- Chaque réponse est vérifiée : nombre, taille, valeurs finies. Un module muet est arrêté
+  après cinq minutes, sans bloquer le reste de Volt.
 - Un vecteur laisse deviner le sujet d'un texte. Ils sont donc gardés comme l'index : dossier
   réservé à l'utilisateur, non chiffrés, effacés avec le document ou quand le réglage est
-  désactivé.
+  désactivé ; un échec est signalé.
 - Un document modifié, supprimé ou sorti des dossiers choisis n'est plus montré, même avant
   l'effacement de ses vecteurs.
 - L'installation du module repose sur l'empreinte publiée. Volt ne vérifie pas le modèle : un

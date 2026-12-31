@@ -52,5 +52,7 @@ Choix réversibles, tranchés sans demander, avec leur raison.
 | 46 | « > commande » donne à `cmd.exe` ce que l'utilisateur a tapé, et rien d'autre. | C'est la seule ligne de commande libre de Volt. Aucun nom de fichier, favori ou texte copié ne peut y entrer. |
 | 47 | Mots de passe tirés du hasard de Windows, et copiés avec les marques qui les écartent des historiques. | Windows, Volt et les autres gestionnaires respectent ces marques. |
 | 48 | Une commande au nom long n'est trouvée que par des débuts de mots. | Des lettres éparses se trouvent toujours dans « Turn off the screen », qui passait devant « notes.txt ». |
-| 49 | Les favoris des navigateurs sont lus à la demande, et jamais enregistrés par Volt. | L'extension « bookmarks » se désactive dans les réglages. |
+| 49 | Les favoris des navigateurs sont lus dès une recherche de trois lettres, au plus une fois par minute, et jamais enregistrés par Volt. | L'extension « bookmarks » se désactive dans les réglages. |
 | 50 | Recherche par le sens seulement quand l'utilisateur la demande, jamais à chaque frappe. | Le modèle occupe de la mémoire et du processeur : rien n'est chargé tant qu'on ne s'en sert pas. |
+| 51 | Une appli ou un fichier qui porte le nom tapé passe avant une recherche web, une adresse ou une extension au mot-clé courant. | La relecture a montré que « docker desktop » ouvrait un site au lieu de l'appli. |
+| 52 | Un minuteur montre la barre sans prendre le clavier. | Ce que l'utilisateur tape ailleurs ne doit pas arriver dans Volt. |

@@ -293,8 +293,8 @@ type Vectors = Vec<Vec<f32>>;
 /// limites que l'extracteur, avec plus de mémoire et sans limite de calcul.
 pub struct Helper {
     job: Handle,
-    input: File,
     hello: Hello,
+    questions: mpsc::Sender<Vec<String>>,
     answers: mpsc::Receiver<std::io::Result<Vectors>>,
 }
 
@@ -321,20 +321,25 @@ impl Helper {
             acl::allow_execute(file, &container)?;
         }
         let job = sandbox.job()?;
-        let (child_in, input) = pipe::<Handle, File>(true)?;
+        let (child_in, mut input) = pipe::<Handle, File>(true)?;
         let (mut output, child_out) = pipe::<File, Handle>(false)?;
         let process = sandbox.spawn(&job, child_in, child_out)?;
         let (hello_tx, hello_rx) = mpsc::channel();
+        let (questions, asked) = mpsc::channel::<Vec<String>>();
         let (tx, answers) = mpsc::channel();
-        // Ce fil s'arrête quand le tube se ferme, donc au plus tard avec le processus.
-        let read = move || {
+        // Seul ce fil parle au processus, qui pourrait ne plus lire ou ne plus répondre. Il
+        // ne lit qu'une réponse par question : rien ne s'accumule. Il s'arrête quand le tube
+        // se ferme, donc au plus tard avec le processus.
+        let talk = move || {
             let hello = read_hello(&mut output);
             let dimension = hello.as_ref().map_or(0, |h| h.dimension);
             if hello_tx.send(hello).is_err() || dimension == 0 {
                 return;
             }
-            loop {
-                let answer = read_vectors(&mut output, dimension);
+            for texts in asked {
+                let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+                let answer = write_texts(&mut input, &texts)
+                    .and_then(|()| read_vectors(&mut output, dimension));
                 let ended = answer.is_err();
                 if tx.send(answer).is_err() || ended {
                     return;
@@ -342,13 +347,13 @@ impl Helper {
             }
         };
         let thread = std::thread::Builder::new().name("volt-sense".into());
-        let started = thread.spawn(read).map_err(Error::from);
+        let started = thread.spawn(talk).map_err(Error::from);
         let hello = started.map(|_| hello_rx.recv_timeout(Self::LOAD));
         match hello {
             Ok(Ok(Ok(hello))) => Ok(Self {
                 job,
-                input,
                 hello,
+                questions,
                 answers,
             }),
             other => {
@@ -366,24 +371,36 @@ impl Helper {
         self.hello
     }
 
-    /// Un vecteur par texte. Après une erreur, le processus n'est plus utilisable.
+    /// Un vecteur par texte. Après une erreur, le processus est arrêté : il en faut un autre.
     pub fn embed(&mut self, texts: &[&str]) -> std::io::Result<Vectors> {
-        write_texts(&mut self.input, texts)?;
-        self.answers
-            .recv_timeout(Self::ANSWER)
+        let question = texts.iter().map(|t| (*t).to_owned()).collect();
+        let sent = self.questions.send(question);
+        let answer = match sent {
+            Ok(()) => self.answers.recv_timeout(Self::ANSWER),
+            Err(_) => return Err(ErrorKind::BrokenPipe.into()),
+        };
+        let found = answer
             .unwrap_or_else(|_| Err(ErrorKind::TimedOut.into()))
             .and_then(|found| {
                 (found.len() == texts.len())
                     .then_some(found)
                     .ok_or_else(|| ErrorKind::InvalidData.into())
-            })
+            });
+        if found.is_err() {
+            self.stop();
+        }
+        found
+    }
+
+    fn stop(&self) {
+        // SAFETY: `job` est ouvert.
+        let _ = unsafe { TerminateJobObject(self.job.0, 1) };
     }
 }
 
 impl Drop for Helper {
     fn drop(&mut self) {
-        // SAFETY: `job` est ouvert.
-        let _ = unsafe { TerminateJobObject(self.job.0, 1) };
+        self.stop();
     }
 }
 

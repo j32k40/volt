@@ -1,7 +1,10 @@
 //! Fenêtre de réglages : remplissage, vérification et enregistrement.
 
 use crate::bar::native;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use volt_core::config::{Config, Language, Theme};
 use volt_core::hotkey::Hotkey;
 use volt_core::lang::Texts;
@@ -14,19 +17,26 @@ use volt_ui::{Settings, SettingsTexts};
 const THEMES: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
 const LANGUAGES: [Language; 3] = [Language::System, Language::Fr, Language::En];
 
-/// `fast` indique si le service NTFS est installé, et `sense` le module de recherche par le
-/// sens. `save` reçoit des réglages déjà
+/// `fast` indique si le service NTFS est installé, et `sense` est le programme de la recherche
+/// par le sens, qui peut manquer. `save` reçoit des réglages déjà
 /// vérifiés et l'état voulu du service, et peut renvoyer un message d'erreur.
 pub fn open(
     config: &Config,
     fast: bool,
     dark: bool,
-    sense: bool,
+    sense: PathBuf,
     t: &'static Texts,
     save: impl Fn(Config, bool) -> Result<(), String> + 'static,
 ) -> Result<Settings, PlatformError> {
     let ui = Settings::new()?;
     ui.set_t(texts(t));
+    // Sur un autre fil : celui de l'interface n'attend jamais un disque.
+    let missing = Arc::new(AtomicBool::new(false));
+    let found = missing.clone();
+    let look = move || found.store(!sense.is_file(), Ordering::Relaxed);
+    let _ = std::thread::Builder::new()
+        .name("volt-look".into())
+        .spawn(look);
     ui.invoke_use_theme(dark);
     ui.set_hotkey(config.hotkey.as_str().into());
     ui.set_theme(position(&THEMES, &config.theme));
@@ -93,10 +103,11 @@ pub fn open(
     let weak = ui.as_weak();
     ui.on_saved(move || {
         let Some(ui) = weak.upgrade() else { return };
-        let checked = read(&ui, t).and_then(|c| match c.meaning && !sense {
-            true => Err(t.set_meaning_missing.into()),
-            false => Ok(c),
-        });
+        let checked =
+            read(&ui, t).and_then(|c| match c.meaning && missing.load(Ordering::Relaxed) {
+                true => Err(t.set_meaning_missing.into()),
+                false => Ok(c),
+            });
         match checked.and_then(|c| save(c, ui.get_fast())) {
             Ok(()) => {
                 let _ = ui.hide();

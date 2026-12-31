@@ -116,6 +116,10 @@ impl Config {
             c.search_engine = DEFAULT_ENGINE.into();
             dropped = true;
         }
+        // Les identifiants sont en minuscules ; le fichier a pu être écrit à la main.
+        for id in &mut c.disabled_tools {
+            *id = id.trim().to_lowercase();
+        }
         let shortcuts = c.web_shortcuts.len();
         c.web_shortcuts.retain(WebShortcut::is_valid);
         dropped |= c.web_shortcuts.len() < shortcuts;

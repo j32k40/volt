@@ -192,6 +192,7 @@ impl Vectors {
         if HEADER + state.live.values().map(|p| p.len).sum::<u64>() == state.end {
             return Ok(removed);
         }
+        // Les places actuelles restent valables tant que le fichier n'est pas remplacé.
         let mut places: Vec<(Vec<u8>, Place)> =
             state.live.iter().map(|(p, at)| (p.clone(), *at)).collect();
         places.sort_by_key(|(_, place)| place.at);
@@ -220,16 +221,26 @@ impl Vectors {
         // changement de nom.
         state.file = File::open(&other)?;
         let renamed = std::fs::rename(&other, &self.path);
-        let current = if renamed.is_ok() { &self.path } else { &other };
-        state.file = OpenOptions::new().read(true).write(true).open(current)?;
+        state.file = OpenOptions::new().read(true).write(true).open(&self.path)?;
+        if let Err(e) = renamed {
+            // L'ancien fichier reste en service. Le prochain nettoyage réessaiera.
+            let _ = std::fs::remove_file(&other);
+            return Err(e);
+        }
         state.live = places.into_iter().collect();
         state.end = end;
-        renamed.map(|()| removed)
+        Ok(removed)
     }
 
     /// Documents les plus proches de `query`, du plus proche au moins proche, un seul
-    /// passage chacun.
-    pub fn nearest(&self, query: &[f32], limit: usize, min_score: f32) -> io::Result<Vec<Near>> {
+    /// passage chacun. Ceux que refuse `keep` ne prennent pas la place des autres.
+    pub fn nearest(
+        &self,
+        query: &[f32],
+        limit: usize,
+        min_score: f32,
+        keep: &dyn Fn(&[u8], Stamp) -> bool,
+    ) -> io::Result<Vec<Near>> {
         if query.len() != self.model.dimension {
             return Err(ErrorKind::InvalidInput.into());
         }
@@ -242,7 +253,8 @@ impl Vectors {
         while at < state.end {
             let bytes = read_block(&mut reader)?.ok_or(ErrorKind::InvalidData)?;
             let block = Block::parse(&bytes, self.model.dimension).ok_or(ErrorKind::InvalidData)?;
-            let live = state.live.get(block.path).is_some_and(|p| p.at == at);
+            let live = state.live.get(block.path).is_some_and(|p| p.at == at)
+                && keep(block.path, block.stamp);
             at += PREFIX + bytes.len() as u64;
             let best = block
                 .passages()
@@ -380,7 +392,7 @@ mod tests {
     }
 
     fn names(v: &Vectors, query: [f32; 3]) -> Vec<String> {
-        let near = v.nearest(&query, 10, 0.5).unwrap();
+        let near = v.nearest(&query, 10, 0.5, &|_, _| true).unwrap();
         near.into_iter()
             .map(|n| String::from_utf8(n.path).unwrap())
             .collect()
@@ -399,7 +411,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let v = open(&dir);
         sample(&v);
-        let near = v.nearest(&[2.0, 0.0, 0.0], 10, 0.5).unwrap();
+        let near = v.nearest(&[2.0, 0.0, 0.0], 10, 0.5, &|_, _| true).unwrap();
         assert_eq!(near.len(), 2);
         assert_eq!(
             (&near[0].path[..], near[0].range.clone()),
@@ -411,10 +423,22 @@ mod tests {
         );
         assert!((near[0].score - 1.0).abs() < 0.01);
         assert!((near[1].score - 0.8).abs() < 0.02);
-        assert_eq!(v.nearest(&[2.0, 0.0, 0.0], 1, 0.5).unwrap().len(), 1);
-        assert!(v.nearest(&[2.0, 0.0, 0.0], 0, 0.5).unwrap().is_empty());
+        assert_eq!(
+            v.nearest(&[2.0, 0.0, 0.0], 1, 0.5, &|_, _| true)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            v.nearest(&[2.0, 0.0, 0.0], 0, 0.5, &|_, _| true)
+                .unwrap()
+                .is_empty()
+        );
         assert!(names(&v, [0.0, -1.0, 0.0]).is_empty());
-        assert!(v.nearest(&[1.0], 1, 0.0).is_err());
+        assert!(v.nearest(&[1.0], 1, 0.0, &|_, _| true).is_err());
+        // Un document refusé ne prend pas la seule place.
+        let other = v.nearest(&[2.0, 0.0, 0.0], 1, 0.5, &|path, _| path != b"auto");
+        assert_eq!(other.unwrap()[0].path, b"mixte");
         assert!(v.put(b"x", stamp(1), &[(0..1, vec![1.0])]).is_err());
     }
 
