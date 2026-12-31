@@ -11,7 +11,9 @@ $setup = (Get-Item 'target\dist\volt-*-setup.exe').FullName
 
 function Check([string] $what, [bool] $ok) {
     if (-not $ok) { throw "ÉCHEC : $what" }
-    Write-Host "ok : $what"
+    # L'heure et la mémoire libre aident à comprendre une machine qui se fige.
+    $free = [int]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB)
+    Write-Host "ok : $what [$(Get-Date -Format HH:mm:ss), $free Mo libres]"
 }
 function Run([string] $file, [string[]] $arguments) {
     $p = Start-Process $file $arguments -PassThru

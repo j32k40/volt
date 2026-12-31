@@ -26,7 +26,7 @@ corrigé qu'après vérification dans le code. États : à vérifier, corrigé, 
 
 | N° | Gravité | Constat | Correction proposée | État |
 | --- | --- | --- | --- | --- |
-| P1 | haute | barre montrée avant d'être dessinée | la garder affichée mais masquée par DWM (`DWMWA_CLOAK`), dessinée vide | corrigé, à mesurer |
+| P1 | haute | barre montrée avant d'être dessinée | la garder affichée mais masquée par DWM (`DWMWA_CLOAK`), dessinée vide | corrigé : p95 de 49 ms, contre 95 ms avant |
 | P2 | haute | `worker.rs` : `apps::list()` bloque la première frappe si la liste a plus de 60 s | fil séparé | corrigé |
 | P3 | haute | `lib.rs` `shrink`, `load` : le premier ajout double la capacité des `Vec` | croissance par huitièmes | corrigé |
 | P4 | haute | e2e : latence mesurée pendant l'indexation ; rang 38 sur 40 pris pour le p95 | deux mesures, pendant et après l'indexation | corrigé |
@@ -37,7 +37,7 @@ corrigé qu'après vérification dans le code. États : à vérifier, corrigé, 
 | P9 | moyenne | préfixe de deux lettres (« rapport mo ») ; extrait lent sur un long texte | préfixe à partir de trois lettres, repli sans allocation | corrigé |
 | P10 | moyenne | dossier supprimé : enfants gardés en mémoire ; `$RECYCLE.BIN` réindexé par les ajouts | compter les entrées mortes, filtrer les dossiers système | corrigé |
 | P11 | moyenne | service : trois copies de la liste, 300 à 450 Mo estimés | un seul tampon, envoi par lots | corrigé |
-| P12 | moyenne | bancs : `NameIndex::search` seul ; `measure.ps1` compte 2,4 M de noms et n'ouvre pas la barre | mesurer de la frappe à l'affichage, viser 1 M | corrigé, à mesurer |
+| P12 | moyenne | bancs : `NameIndex::search` seul ; `measure.ps1` compte 2,4 M de noms et n'ouvre pas la barre | mesurer de la frappe à l'affichage, viser 1 M | corrigé |
 
 ## Concurrence et fuites
 
@@ -56,3 +56,12 @@ corrigé qu'après vérification dans le code. États : à vérifier, corrigé, 
 | C11 | moyenne | `sandbox.rs` : délai dépassé sur une machine chargée, document classé illisible pour de bon | limiter le temps processeur ; délai réel : à réessayer | corrigé |
 | C12 | basse | `bar.rs` : cycle `Rc` avec l'icône de notification, qui reste après la fermeture | `Rc::downgrade` | corrigé |
 | C13 | basse | deux demandes UAC possibles ; bloc mémoire perdu si le presse-papiers est occupé ; second lancement perdu pendant la fermeture | corriger chaque cas | corrigé, sauf le second lancement pendant la fermeture : fenêtre de quelques millisecondes, il suffit de relancer |
+
+## Trouvés ensuite par les essais sous Windows
+
+| Constat | État |
+| --- | --- |
+| Le service donnait le numéro d'un dossier ouvert à tous mais rangé dans un dossier interdit | corrigé : toute la chaîne des parents est vérifiée |
+| Un document trouvé juste après la première réponse laissait la recherche web choisie | corrigé |
+| Un disque retiré sans éjection laissait sa surveillance bloquée | corrigé |
+| Un dossier choisi sous `AppData` n'était pas suivi en direct | corrigé |

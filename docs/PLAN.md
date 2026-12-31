@@ -28,29 +28,29 @@ TODO ni donnée simulée, clippy sans avertissement.
 
 ## Étapes et critères d'acceptation
 
-- [ ] **1. Socle.** Workspace, CI Windows, `cargo-deny`, `cargo-audit`.
+- [x] **1. Socle.** Workspace, CI Windows, `cargo-deny`, `cargo-audit`.
   *Accepté si* la CI compile et teste sur `windows-latest`.
-- [ ] **2. Prototype Slint.** Fenêtre sans bordure, focus, IME, latence.
+- [x] **2. Prototype Slint.** Fenêtre sans bordure, focus, IME, latence.
   *Accepté si* un test Windows ouvre la fenêtre, lui donne le focus et mesure le
   délai d'affichage. L'IME réel reste un test manuel.
-- [ ] **3. Tranche complète.** Raccourci → barre → applis → lancement.
+- [x] **3. Tranche complète.** Raccourci → barre → applis → lancement.
   *Accepté si* la CI trouve une appli du menu Démarrer par une saisie approchée et
   la lance ; un raccourci déjà pris est signalé.
-- [ ] **4. Fichiers par nom.** Parcours, index, surveillance, rescan.
+- [x] **4. Fichiers par nom.** Parcours, index, surveillance, rescan.
   *Accepté si* création, renommage et suppression apparaissent dans les résultats,
   un débordement déclenche un rescan et un index corrompu est reconstruit.
-- [ ] **5. Contenu.** Texte et code, puis PDF et Office dans le bac à sable.
+- [x] **5. Contenu.** Texte et code, puis PDF et Office dans le bac à sable.
   *Accepté si* chaque format donne un extrait, si une bombe de décompression, un
   blocage et un dépassement mémoire sont arrêtés, et si les secrets sont exclus.
-- [ ] **6. Web, calculatrice, unités, commandes système.**
+- [x] **6. Web, calculatrice, unités, commandes système.**
   *Accepté si* « yt chat » produit la bonne adresse encodée et si l'arrêt demande
   une confirmation.
-- [ ] **7. Actions, réglages, zone de notification, démarrage automatique, FR/EN.**
+- [x] **7. Actions, réglages, zone de notification, démarrage automatique, FR/EN.**
   *Accepté si* chaque réglage survit à un redémarrage de l'appli.
-- [ ] **8. Service NTFS.** Protocole, MFT, USN, contrôle d'accès.
+- [x] **8. Service NTFS.** Protocole, MFT, USN, contrôle d'accès.
   *Accepté si* un compte sans droits n'obtient aucun nom d'un dossier interdit.
-- [ ] **9. Benchmarks et fuzzing.** Les cinq objectifs de SPEC.md, chiffres réels.
-- [ ] **10. Installeur et version portable.** Installation, désinstallation propre
+- [x] **9. Benchmarks et fuzzing.** Les cinq objectifs de SPEC.md, chiffres réels.
+- [x] **10. Installeur et version portable.** Installation, désinstallation propre
   et sommes SHA-256 vérifiées en CI.
 - [ ] **11. Relecture indépendante** (sécurité, concurrence, performances),
   corrections, rapport final, publication.
