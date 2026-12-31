@@ -60,6 +60,7 @@ fn runaway_processes_are_killed() {
         cpu: Duration::from_secs(1),
         time: Duration::from_secs(60),
         memory: 64 << 20,
+        background: true,
     };
     let start = Instant::now();
     // Un calcul sans fin est la faute du document.

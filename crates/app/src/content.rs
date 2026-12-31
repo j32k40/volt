@@ -5,13 +5,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use volt::engine::Passage;
 use volt_core::config::Config;
 use volt_core::extraction::{Extracted, Kind, Unavailable};
-use volt_index_content::{ContentIndex, Outcome, Scope, concerns, is_inside, sync};
+use volt_index_content::{ContentIndex, Images, Outcome, Scope, Step, concerns, is_inside, sync};
 use volt_platform_windows::drives::{self, Event, Watch, Watcher};
 use volt_platform_windows::sandbox::{Extractor, Failure, Limits};
 use volt_platform_windows::{system, volumes};
@@ -21,6 +22,11 @@ const QUIET: Duration = Duration::from_secs(15);
 /// Un fichier modifié sans arrêt ne retarde pas les autres au-delà.
 const MAX_WAIT: Duration = Duration::from_secs(120);
 const BATTERY_CHECK: Duration = Duration::from_secs(30);
+/// Si un document change pendant la lecture des images, elle s'arrête après ce délai pour le
+/// laisser passer, puis reprend.
+const IMAGES_TURN: Duration = Duration::from_secs(30);
+/// Sans langue de reconnaissance, délai avant de vérifier si l'utilisateur en a ajouté une.
+const OCR_CHECK: Duration = Duration::from_secs(60 * 60);
 const MAX_PASSAGES: usize = 6;
 /// Essais d'un document que l'extracteur n'arrive pas à traiter à temps.
 const MAX_TRIES: u8 = 3;
@@ -91,7 +97,8 @@ impl Content {
                 data,
                 extractor: Extractor::new(&extractor, Limits::default()).ok(),
                 tries: RefCell::default(),
-                no_ocr: Cell::new(false),
+                no_ocr: Cell::new(None),
+                images: Arc::new(AtomicBool::new(wanted.images)),
                 tx,
                 rx,
             };
@@ -155,8 +162,11 @@ struct Service {
     extractor: Option<Extractor>,
     /// Documents pas lus à temps, par empreinte, et nombre d'essais.
     tries: RefCell<HashMap<u64, u8>>,
-    /// Aucune langue de reconnaissance : inutile de réessayer avec chaque image.
-    no_ocr: Cell<bool>,
+    /// Dernière fois que Windows n'avait aucune langue de reconnaissance : inutile de
+    /// réessayer avec chaque image.
+    no_ocr: Cell<Option<Instant>>,
+    /// Vrai si l'utilisateur veut trouver le texte des images.
+    images: Arc<AtomicBool>,
     tx: Sender<Message>,
     rx: Receiver<Message>,
 }
@@ -171,20 +181,34 @@ impl Service {
         let mut cleaned = false;
         loop {
             let news = RefCell::new(News::default());
-            let go_on = || self.may_continue(&news);
+            let images_since = Cell::new(None);
+            let go_on = |step| {
+                if !self.may_continue(&news) {
+                    return false;
+                }
+                if step == Step::Documents {
+                    return true;
+                }
+                let since = images_since.get().unwrap_or_else(Instant::now);
+                images_since.set(Some(since));
+                let must_yield = news.borrow().changed && since.elapsed() >= IMAGES_TURN;
+                !must_yield && !self.lacks_ocr()
+            };
             let extract = |kind, bytes: &[u8]| self.extract(kind, bytes);
             // Une erreur d'écriture (disque plein) sera retentée au prochain changement.
             let scope = Scope {
                 folders: &wanted.folders,
                 skip: &self.data,
-                images: wanted.images,
+                images: match wanted.images {
+                    true if self.lacks_ocr() => Images::Keep,
+                    true => Images::Read,
+                    false => Images::Forget,
+                },
+                // Une fois par lancement, car cela réécrit une partie de l'index.
+                clean: !cleaned,
             };
             let synced = sync(index, scope, &extract, &go_on);
-            if !cleaned && synced.is_ok_and(|r| r.outcome == Outcome::Complete) {
-                // Anciennes versions des documents modifiés : une fois par lancement, car
-                // cela réécrit une partie de l'index.
-                cleaned = index.update().and_then(|u| u.erase_removed()).is_ok();
-            }
+            cleaned |= synced.is_ok_and(|r| r.outcome != Outcome::Interrupted);
             let mut news = news.into_inner();
             if !self.settle(&mut news) {
                 return;
@@ -194,6 +218,7 @@ impl Service {
             }
             if let Some(latest) = news.wanted {
                 wanted = latest;
+                self.images.store(wanted.images, Ordering::Relaxed);
                 watchers.retain(|folder, _| wanted.folders.contains(folder));
             }
             // Un disque revenu est de nouveau surveillé.
@@ -201,8 +226,12 @@ impl Service {
         }
     }
 
+    fn lacks_ocr(&self) -> bool {
+        self.no_ocr.get().is_some_and(|at| at.elapsed() < OCR_CHECK)
+    }
+
     fn extract(&self, kind: Kind, bytes: &[u8]) -> Extracted {
-        if kind == Kind::Image && self.no_ocr.get() {
+        if kind == Kind::Image && self.lacks_ocr() {
             return Err(Unavailable);
         }
         let extractor = self.extractor.as_ref().ok_or(Unavailable)?;
@@ -210,7 +239,7 @@ impl Service {
             Ok(text) => Ok(text),
             Err(Failure::Sandbox(_)) => Err(Unavailable),
             Err(Failure::NoOcr) => {
-                self.no_ocr.set(true);
+                self.no_ocr.set(Some(Instant::now()));
                 Err(Unavailable)
             }
             Err(Failure::TimedOut) => {
@@ -284,12 +313,15 @@ impl Service {
     fn watch_one(&self, folder: &Path) -> Option<Watcher> {
         let (tx, index) = (self.tx.clone(), self.index.clone());
         let (data, root) = (self.data.clone(), folder.to_owned());
+        let images = self.images.clone();
         drives::watch(folder, Watch::Contents, move |event| {
             let message = match event {
                 Event::Changes(changes) => {
                     let Some(index) = index.get() else { return };
                     // La plupart des changements ne concernent aucun document.
-                    if !changes.iter().any(|c| concerns(index, &root, &data, c)) {
+                    let images = images.load(Ordering::Relaxed);
+                    let matters = |c| concerns(index, &root, &data, images, c);
+                    if !changes.iter().any(matters) {
                         return;
                     }
                     Message::Changed

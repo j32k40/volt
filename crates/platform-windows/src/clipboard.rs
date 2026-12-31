@@ -6,8 +6,8 @@ use crate::{Result, wide, wide_units};
 use windows::Win32::Foundation::{E_INVALIDARG, GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
-    GetClipboardOwner, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
-    SetClipboardData,
+    GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
@@ -109,7 +109,11 @@ pub fn copy(text: &[u8]) -> Result<()> {
 
 /// Remplace le contenu du presse-papiers par ces formats.
 fn put(contents: &[(u32, &[u16])]) -> Result<()> {
-    let _open = Clipboard::open(None)?;
+    let open = Clipboard::open(None)?;
+    fill(&open, contents)
+}
+
+fn fill(_open: &Clipboard, contents: &[(u32, &[u16])]) -> Result<()> {
     // SAFETY: le presse-papiers est ouvert par ce fil.
     unsafe { EmptyClipboard()? };
     for (format, units) in contents {
@@ -168,11 +172,96 @@ pub fn copy_image(image: &crate::testing::Capture) -> Result<()> {
     put(&[(u32::from(CF_DIB.0), &units.collect::<Vec<_>>())])
 }
 
-/// Image du presse-papiers, en fichier BMP d'au plus `max` octets environ.
-pub fn image(max: usize) -> Result<Option<Vec<u8>>> {
+pub enum Copied {
+    Image(Image),
+    TooBig,
+    /// Autre chose qu'une image, ou rien.
+    Other,
+}
+
+/// Image copiée par l'utilisateur.
+pub struct Image {
+    /// Fichier BMP.
+    pub file: Vec<u8>,
+    /// Change à chaque nouvelle copie, dans n'importe quelle appli.
+    sequence: u32,
+    /// L'appli qui l'a copiée demande de ne pas la retenir.
+    private: bool,
+}
+
+/// Image du presse-papiers, d'au plus `max` octets environ.
+pub fn image(max: usize) -> Result<Copied> {
+    let marks = Marks::new()?;
     let open = Clipboard::open(None)?;
-    let dib = open.bytes(u32::from(CF_DIB.0), max);
-    Ok(dib.and_then(|dib| volt_core::bitmap::to_bmp(&dib)))
+    let dib = u32::from(CF_DIB.0);
+    if !has(dib) {
+        return Ok(Copied::Other);
+    }
+    let Some(dib) = open.bytes(dib, max) else {
+        return Ok(Copied::TooBig);
+    };
+    Ok(match volt_core::bitmap::to_bmp(&dib) {
+        Some(file) => Copied::Image(Image {
+            file,
+            // SAFETY: appel sans précondition.
+            sequence: unsafe { GetClipboardSequenceNumber() },
+            private: marks.keep_out(&open),
+        }),
+        None => Copied::Other,
+    })
+}
+
+/// Remplace cette image par son texte. Sans effet, et renvoie faux, si autre chose a été
+/// copié depuis.
+pub fn replace_image(image: &Image, text: &str) -> Result<bool> {
+    let units = wide(text)?;
+    let mark = format(KEEP_OUT[0])?;
+    let mut contents: Vec<(u32, &[u16])> = vec![(u32::from(CF_UNICODETEXT.0), &units)];
+    if image.private {
+        contents.push((mark, &[0, 0]));
+    }
+    let open = Clipboard::open(None)?;
+    // SAFETY: appel sans précondition. Le presse-papiers est ouvert : rien ne peut y être
+    // copié entre cette vérification et l'écriture.
+    if unsafe { GetClipboardSequenceNumber() } != image.sequence {
+        return Ok(false);
+    }
+    fill(&open, &contents).map(|()| true)
+}
+
+fn has(format: u32) -> bool {
+    // SAFETY: appel sans pointeur.
+    unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+}
+
+/// Marques qui demandent de ne pas retenir une copie.
+struct Marks {
+    keep_out: Vec<u32>,
+    may_keep: u32,
+}
+
+impl Marks {
+    fn new() -> Result<Self> {
+        Ok(Self {
+            keep_out: KEEP_OUT
+                .iter()
+                .map(|name| format(name))
+                .collect::<Result<_>>()?,
+            may_keep: format(MAY_KEEP)?,
+        })
+    }
+
+    /// Vrai aussi pour un gestionnaire de mots de passe connu, même sans marque.
+    fn keep_out(&self, open: &Clipboard) -> bool {
+        // Illisible : dans le doute, rien n'est retenu.
+        let refused = || {
+            let value = open.units(self.may_keep, 64);
+            value.is_none_or(|units| units.iter().all(|u| *u == 0))
+        };
+        self.keep_out.iter().any(|f| has(*f))
+            || (has(self.may_keep) && refused())
+            || owner().is_some_and(|name| VAULTS.iter().any(|v| name.starts_with(v)))
+    }
 }
 
 /// Suit le presse-papiers jusqu'à la destruction de cette valeur.
@@ -183,16 +272,12 @@ impl Watcher {
     /// qui l'a copié demande de ne pas le retenir ou garde des mots de passe.
     pub fn start(max: usize, copied: impl Fn(String) + Send + 'static) -> Result<Self> {
         let window = MessageWindow::start("volt-clipboard", move |window| {
-            let keep_out = KEEP_OUT
-                .iter()
-                .map(|name| format(name))
-                .collect::<Result<Vec<_>>>()?;
-            let may_keep = format(MAY_KEEP)?;
+            let marks = Marks::new()?;
             // SAFETY: la fenêtre existe ; Windows retire l'inscription à sa destruction.
             unsafe { AddClipboardFormatListener(window)? };
             Ok(move |message, _| {
                 if message == WM_CLIPBOARDUPDATE
-                    && let Some(text) = read(window, max, &keep_out, may_keep)
+                    && let Some(text) = read(window, max, &marks)
                 {
                     copied(text);
                 }
@@ -211,18 +296,9 @@ fn format(name: &str) -> Result<u32> {
     }
 }
 
-fn read(window: HWND, max: usize, keep_out: &[u32], may_keep: u32) -> Option<String> {
+fn read(window: HWND, max: usize, marks: &Marks) -> Option<String> {
     let open = Clipboard::open(Some(window)).ok()?;
-    // SAFETY: appel sans pointeur.
-    let has = |format: u32| unsafe { IsClipboardFormatAvailable(format) }.is_ok();
-    if !has(u32::from(CF_UNICODETEXT.0)) || keep_out.iter().any(|f| has(*f)) {
-        return None;
-    }
-    // Illisible : dans le doute, rien n'est retenu.
-    if has(may_keep) && open.units(may_keep, 64)?.iter().all(|u| *u == 0) {
-        return None;
-    }
-    if owner().is_some_and(|name| VAULTS.iter().any(|v| name.starts_with(v))) {
+    if !has(u32::from(CF_UNICODETEXT.0)) || marks.keep_out(&open) {
         return None;
     }
     let units = open.units(u32::from(CF_UNICODETEXT.0), max)?;

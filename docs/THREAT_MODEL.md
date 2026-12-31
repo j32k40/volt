@@ -1,6 +1,6 @@
 # Modèle de menace
 
-Version couverte : v1.2. À relire avant chaque version (voir ROADMAP.md).
+Version couverte : v1.3. À relire avant chaque version (voir ROADMAP.md).
 
 Les parades signalées ici sont essayées sous Windows à chaque CI, sauf mention
 contraire dans PROGRESS.md.
@@ -142,12 +142,13 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 
 - Le contenu n'est indexé que dans les dossiers choisis par l'utilisateur.
 - Exclus par défaut : clés privées (PEM, SSH2, PuTTY, age, WireGuard), `.env`, coffres,
-  documents dont le nom annonce des mots de passe ou des codes de secours, `AppData` et profils de navigateur, fichiers système ou
-  cachés.
+  documents dont le nom annonce des mots de passe ou des codes de secours, `AppData` et
+  profils de navigateur, fichiers système ou cachés.
 - Le texte d'un document supprimé ou exclu est effacé des fichiers de l'index à la mise à
   jour suivante ; l'ancienne version d'un document modifié, au lancement suivant.
 - Ces règles reconnaissent des noms et des emplacements : un secret collé dans un
-  `.txt` ordinaire, ou visible sur une capture d'écran, sera indexé. Cette limite est documentée pour l'utilisateur.
+  `.txt` ordinaire, ou visible sur une capture d'écran, sera indexé. L'utilisateur en est
+  prévenu dans les réglages.
 
 ### T8. Dépendances et chaîne de publication
 

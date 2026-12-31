@@ -259,6 +259,14 @@ fn the_real_app_from_end_to_end() {
     save_as(bar, &picture);
     close(bar);
     wait_for_path(bar, hotkey, "hippocampe", &picture, limit);
+    // Une copie plus récente que l'image n'est jamais remplacée.
+    clipboard::copy_image(&bar.capture().unwrap()).unwrap();
+    let clipboard::Copied::Image(image) = clipboard::image(64 << 20).unwrap() else {
+        panic!("image non trouvée");
+    };
+    clipboard::copy(b"plus recent").unwrap();
+    assert!(!clipboard::replace_image(&image, "ancien").unwrap());
+    assert_eq!(testing::clipboard_text(), "plus recent");
     ask(bar, hotkey, "coelacanthe");
     clipboard::copy_image(&bar.capture().unwrap()).unwrap();
     close(bar);

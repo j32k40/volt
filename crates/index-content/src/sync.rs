@@ -20,8 +20,28 @@ const MAX_BATCH: usize = 2_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Complete,
+    /// Il reste seulement des images à lire.
+    ImagesLeft,
     /// Arrêté par `go_on`. La prochaine mise à jour reprendra le reste.
     Interrupted,
+}
+
+/// Que faire des images trouvées.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Images {
+    Read,
+    /// Impossible de les lire pour l'instant : garder ce qui est connu.
+    Keep,
+    /// Refusées par l'utilisateur : oublier ce qui est connu.
+    Forget,
+}
+
+/// Étape en cours. Lire des milliers d'images prend des heures : elles laissent passer les
+/// documents qui changent entre-temps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Documents,
+    Images,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -37,23 +57,27 @@ pub struct Scope<'a> {
     pub folders: &'a [PathBuf],
     /// Dossier de Volt : l'indexer changerait l'index, sans fin.
     pub skip: &'a Path,
-    pub images: bool,
+    pub images: Images,
+    /// Effacer aussi du disque les anciennes versions des documents modifiés.
+    pub clean: bool,
 }
 
 /// `extract` lit un PDF, un fichier Office ou une image, dans un processus isolé, et donne
 /// `None` si le document est illisible. `go_on` est
-/// consulté avant chaque fichier : il peut attendre (batterie) ou arrêter.
+/// consulté avant chaque fichier : il peut attendre (batterie) ou arrêter. Au moins une image
+/// est lue avant l'étape `Images`, pour avancer même si un document change sans arrêt.
 pub fn sync(
     index: &ContentIndex,
     scope: Scope,
     extract: &dyn Fn(Kind, &[u8]) -> Extracted,
-    go_on: &dyn Fn() -> bool,
+    go_on: &dyn Fn(Step) -> bool,
 ) -> tantivy::Result<Report> {
     let mut known = index.known()?;
     let Scope {
         folders,
         skip,
         images,
+        clean,
     } = scope;
     let mut batches = Batches::new(index.update()?);
     let mut removed = 0;
@@ -80,8 +104,8 @@ pub fn sync(
             }
         };
         for entry in entries {
-            if !go_on() {
-                return batches.interrupted(removed);
+            if !go_on(Step::Documents) {
+                return batches.stop(Outcome::Interrupted, removed);
             }
             // Listage interrompu : ce qui n'a pas été vu n'est pas supprimé pour autant.
             let Ok(entry) = entry else {
@@ -110,7 +134,10 @@ pub fn sync(
                 continue;
             };
             let is_image = source == Source::Document(Kind::Image);
-            if is_image && !images {
+            if is_image && images != Images::Read {
+                if images == Images::Keep {
+                    known.remove(&path_bytes(&path));
+                }
                 continue;
             }
             let stamp = stamp(&meta);
@@ -141,13 +168,18 @@ pub fn sync(
     if batches.indexed + removed > 0 {
         batches.commit()?;
     }
-    if removed > 0 {
+    if removed > 0 || clean {
         batches.update.erase_removed()?;
         batches.update = index.update()?;
     }
-    for (path, stamp) in last {
-        if !go_on() {
-            return batches.interrupted(removed);
+    for (n, (path, stamp)) in last.into_iter().enumerate() {
+        let step = if n == 0 {
+            Step::Documents
+        } else {
+            Step::Images
+        };
+        if !go_on(step) {
+            return batches.stop(Outcome::ImagesLeft, removed);
         }
         let text = read(&path, Source::Document(Kind::Image), extract);
         batches.put(&path, stamp, text)?;
@@ -206,10 +238,10 @@ impl<'a> Batches<'a> {
         Ok(())
     }
 
-    fn interrupted(mut self, removed: usize) -> tantivy::Result<Report> {
+    fn stop(mut self, outcome: Outcome, removed: usize) -> tantivy::Result<Report> {
         self.commit()?;
         Ok(Report {
-            outcome: Outcome::Interrupted,
+            outcome,
             indexed: self.indexed,
             removed,
         })
@@ -218,7 +250,13 @@ impl<'a> Batches<'a> {
 
 /// Vrai si ce changement dans `folder`, l'un des dossiers choisis, peut modifier l'index :
 /// le reste ne déclenche rien.
-pub fn concerns(index: &ContentIndex, folder: &Path, skip: &Path, change: &Change) -> bool {
+pub fn concerns(
+    index: &ContentIndex,
+    folder: &Path,
+    skip: &Path,
+    images: bool,
+    change: &Change,
+) -> bool {
     let wanted = |path: &Path| {
         !path.starts_with(skip)
             // Ce qui est au-dessus du dossier choisi ne compte pas : l'utilisateur a pu
@@ -229,8 +267,10 @@ pub fn concerns(index: &ContentIndex, folder: &Path, skip: &Path, change: &Chang
                 .any(|dir| rules::skip_folder(&dir.to_string_lossy()))
     };
     // La taille n'est pas connue ici : celle-ci est acceptée pour tous les genres.
-    let readable =
-        |path: &Path| rules::classify(&path.to_string_lossy(), rules::MIN_IMAGE).is_some();
+    let readable = |path: &Path| {
+        rules::classify(&path.to_string_lossy(), rules::MIN_IMAGE)
+            .is_some_and(|source| images || source != Source::Document(Kind::Image))
+    };
     let arrived = |path: &Path| {
         wanted(path) && (readable(path) || fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()))
     };
@@ -349,9 +389,10 @@ mod tests {
         let scope = Scope {
             folders,
             skip,
-            images: true,
+            images: Images::Read,
+            clean: false,
         };
-        super::sync(index, scope, extract, go_on)
+        super::sync(index, scope, extract, &|_| go_on())
     }
 
     fn all(index: &ContentIndex, dir: &Path) -> Report {
@@ -486,17 +527,23 @@ mod tests {
                 folders: &docs,
                 skip: Path::new(""),
                 images,
+                clean: false,
             };
             let extract = |kind, _: &[u8]| {
                 order.borrow_mut().push(kind);
                 Ok(Some("facture".into()))
             };
-            super::sync(&index, scope, &extract, &|| true).unwrap()
+            super::sync(&index, scope, &extract, &|_| true).unwrap()
         };
-        assert_eq!((read(true).indexed, read(true).indexed), (7, 0));
+        let on = || read(Images::Read).indexed;
+        assert_eq!((on(), on()), (7, 0));
         assert_eq!(*order.borrow(), [Kind::Pdf, Kind::Image]);
         assert_eq!(found(&index, "facture"), ["0.png", "c.pdf"]);
-        let off = read(false);
+        assert_eq!(
+            (read(Images::Keep).removed, found(&index, "facture").len()),
+            (0, 2)
+        );
+        let off = read(Images::Forget);
         assert_eq!((off.indexed, off.removed), (0, 1));
         assert_eq!(found(&index, "facture"), ["c.pdf"]);
     }
@@ -610,6 +657,38 @@ mod tests {
     }
 
     #[test]
+    fn a_document_does_not_wait_for_all_the_images() {
+        let (tmp, index) = setup();
+        let docs = [tmp.path().join("docs")];
+        for n in 0..10 {
+            fs::write(docs[0].join(format!("{n}.png")), vec![n; 5_000]).unwrap();
+        }
+        let read = Cell::new(0);
+        let pass = |clean| {
+            let scope = Scope {
+                folders: &docs,
+                skip: Path::new(""),
+                images: Images::Read,
+                clean,
+            };
+            let extract = |kind, _: &[u8]| {
+                read.set(read.get() + usize::from(kind == Kind::Image));
+                Ok(Some("facture".into()))
+            };
+            // Un document change pendant la lecture des images.
+            super::sync(&index, scope, &extract, &|step| step == Step::Documents).unwrap()
+        };
+        assert_eq!((pass(true).outcome, read.get()), (Outcome::ImagesLeft, 1));
+        fs::write(docs[0].join("nouveau.txt"), "urgent").unwrap();
+        fs::remove_file(docs[0].join("a.txt")).unwrap();
+        let second = pass(false);
+        assert_eq!((second.removed, read.get()), (1, 2));
+        assert_eq!(found(&index, "urgent"), ["nouveau.txt"]);
+        while pass(false).outcome == Outcome::ImagesLeft {}
+        assert_eq!(read.get(), 10);
+    }
+
+    #[test]
     fn choosing_the_whole_profile_does_not_loop() {
         let (tmp, index) = setup();
         let all = [tmp.path().to_owned()];
@@ -623,7 +702,7 @@ mod tests {
         assert_eq!(meta().unwrap(), before);
 
         let docs = tmp.path().join("docs");
-        let concerned = |change| concerns(&index, tmp.path(), &skip, &change);
+        let concerned = |change| concerns(&index, tmp.path(), &skip, true, &change);
         assert!(concerned(Change::Modified(docs.join("a.txt"))));
         assert!(concerned(Change::Removed(docs.join("a.txt"))));
         assert!(concerned(Change::Removed(docs.join("sous"))));
@@ -637,10 +716,14 @@ mod tests {
         assert!(!concerned(Change::Removed(docs.join("a.tx"))));
         assert!(!concerned(Change::Added(docs.join("sous/.ssh/config.txt"))));
 
+        let photo = Change::Modified(docs.join("photo.png"));
+        assert!(concerns(&index, tmp.path(), &skip, true, &photo));
+        assert!(!concerns(&index, tmp.path(), &skip, false, &photo));
+
         // Un dossier choisi dans AppData est suivi comme un autre.
         let chosen = tmp.path().join("AppData/Local/Notes");
         let note = Change::Modified(chosen.join("a.txt"));
-        assert!(concerns(&index, &chosen, &skip, &note));
+        assert!(concerns(&index, &chosen, &skip, true, &note));
         assert!(!concerned(note));
     }
 

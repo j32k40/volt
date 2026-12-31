@@ -28,6 +28,9 @@ const APPS_MAX_AGE: Duration = Duration::from_secs(60);
 /// Une ou deux lettres se trouvent dans presque tous les documents.
 const MIN_CONTENT_QUERY: usize = 3;
 
+/// Attente au plus du texte d'une image copiée.
+const IMAGE_TIME: Duration = Duration::from_secs(20);
+
 pub enum Request {
     /// La barre vient de s'ouvrir : bon moment pour actualiser les applis.
     Opened,
@@ -467,29 +470,36 @@ impl Worker {
         }
     }
 
-    /// Exécute l'action sur son propre fil : une appli lente à démarrer ne retarde
-    /// pas la recherche suivante.
     /// Lit l'image du presse-papiers dans le bac à sable, puis la remplace par son texte.
     fn read_image(&self) {
         let (exe, texts, reply) = (self.storage.extractor(), self.texts, self.reply.clone());
         let work = move || {
-            let read = || -> std::result::Result<&'static str, Failure> {
-                let Some(image) = clipboard::image(MAX_DOCUMENT)? else {
-                    return Ok(texts.image_missing);
+            let limits = Limits {
+                time: IMAGE_TIME,
+                background: false,
+                ..Limits::default()
+            };
+            let read = || -> std::result::Result<_, Failure> {
+                let image = match clipboard::image(MAX_DOCUMENT)? {
+                    clipboard::Copied::Image(image) => image,
+                    clipboard::Copied::TooBig => return Ok(Some(texts.image_too_big)),
+                    clipboard::Copied::Other => return Ok(Some(texts.image_missing)),
                 };
-                let extractor = Extractor::new(&exe, Limits::default())?;
-                match extractor.extract(Kind::Image, &image)? {
-                    Some(text) if !text.trim().is_empty() => {
-                        clipboard::copy(text.trim_end().replace('\n', "\r\n").as_bytes())?;
-                        Ok(texts.image_read)
-                    }
-                    _ => Ok(texts.image_empty),
+                let extractor = Extractor::new(&exe, limits)?;
+                let text = extractor.extract(Kind::Image, &image.file)?;
+                let text = text.unwrap_or_default();
+                if text.trim().is_empty() {
+                    return Ok(Some(texts.image_empty));
                 }
+                let text = text.trim_end().replace('\n', "\r\n");
+                Ok(clipboard::replace_image(&image, &text)?.then_some(texts.image_read))
             };
             reply(match read() {
-                Ok(told) => Reply::Told(told),
+                Ok(Some(told)) => Reply::Told(told),
+                // L'utilisateur a copié autre chose : il est passé à la suite.
+                Ok(None) => return,
                 Err(Failure::NoOcr) => Reply::Told(texts.image_no_ocr),
-                Err(Failure::TimedOut) => Reply::Told(texts.image_empty),
+                Err(Failure::TimedOut) => Reply::Told(texts.image_slow),
                 Err(Failure::Sandbox(e)) => Reply::Failed(e.message()),
             });
         };
@@ -501,6 +511,8 @@ impl Worker {
         }
     }
 
+    /// Exécute l'action sur son propre fil : une appli lente à démarrer ne retarde
+    /// pas la recherche suivante.
     fn run(&self, action: Action) {
         let (reply, requests) = (self.reply.clone(), self.requests.clone());
         let work = move || match Com::init().and_then(|_com| execute(&action)) {

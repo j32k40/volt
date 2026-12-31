@@ -35,10 +35,11 @@ use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, IDLE_PRIORITY_CLASS,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, NORMAL_PRIORITY_CLASS,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute, WaitForSingleObject,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
+    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute,
+    WaitForSingleObject,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -51,6 +52,8 @@ pub struct Limits {
     /// Délai réel, plus long : sur une machine chargée, le processus attend son tour.
     pub time: Duration,
     pub memory: usize,
+    /// Vrai si l'utilisateur n'attend pas : tout le reste passe avant.
+    pub background: bool,
 }
 
 /// Le texte n'a pas pu être lu, sans que le document soit forcément en cause.
@@ -76,6 +79,7 @@ impl Default for Limits {
             cpu: Duration::from_secs(20),
             time: Duration::from_secs(120),
             memory: 512 << 20,
+            background: true,
         }
     }
 }
@@ -178,6 +182,14 @@ impl Extractor {
         })
     }
 
+    fn priority(&self) -> PROCESS_CREATION_FLAGS {
+        if self.limits.background {
+            IDLE_PRIORITY_CLASS
+        } else {
+            NORMAL_PRIORITY_CLASS
+        }
+    }
+
     fn job(&self) -> Result<Handle> {
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS
@@ -189,7 +201,7 @@ impl Extractor {
         limits.BasicLimitInformation.PerProcessUserTimeLimit =
             i64::try_from(self.limits.cpu.as_nanos() / 100).unwrap_or(i64::MAX);
         limits.BasicLimitInformation.ActiveProcessLimit = 1;
-        limits.BasicLimitInformation.PriorityClass = IDLE_PRIORITY_CLASS.0;
+        limits.BasicLimitInformation.PriorityClass = self.priority().0;
         limits.JobMemoryLimit = self.limits.memory;
         // Toutes les restrictions d'interface : presse-papiers, bureau, raccourcis…
         let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
@@ -257,7 +269,7 @@ impl Extractor {
                 EXTENDED_STARTUPINFO_PRESENT
                     | CREATE_NO_WINDOW
                     | CREATE_UNICODE_ENVIRONMENT
-                    | IDLE_PRIORITY_CLASS,
+                    | self.priority(),
                 Some(environment.as_ptr().cast()),
                 None,
                 (&raw const startup).cast(),

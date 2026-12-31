@@ -371,7 +371,11 @@ impl Sources<'_> {
         ];
         for (names, title, action) in others {
             if let Some(name) = names.iter().find(|name| fuzzy.begins(name)) {
-                let score = fuzzy.score(name).unwrap_or(1);
+                // « texte » seul cherche plutôt une appli ou un fichier.
+                let score = match action {
+                    Action::ReadImage if *name != "OCR" && !query.contains(' ') => continue,
+                    _ => fuzzy.score(name).unwrap_or(1),
+                };
                 found.push(self.named(score, title, texts.tag_command, action, None));
             }
         }
@@ -679,6 +683,11 @@ mod tests {
         assert_eq!(ask("presse", None)[0].action, Action::Browse);
         assert_eq!(ask("ocr", None)[0].action, Action::ReadImage);
         assert_eq!(ask("texte de", None)[0].action, Action::ReadImage);
+        assert!(
+            !ask("texte", None)
+                .iter()
+                .any(|i| i.action == Action::ReadImage)
+        );
         assert_eq!(ask("cdt", None)[0].title, "Cordialement");
     }
 

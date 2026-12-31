@@ -43,6 +43,8 @@ texts! {
     image_read: "Le texte de l’image est dans le presse-papiers.", "The text of the image is in the clipboard.";
     image_missing: "Copiez d’abord une image, par exemple avec Windows+Maj+S.", "Copy an image first, for example with Windows+Shift+S.";
     image_empty: "Aucun texte lisible dans cette image.", "No readable text in this image.";
+    image_too_big: "Cette image est trop grande. Capturez une zone plus petite.", "This image is too large. Capture a smaller area.";
+    image_slow: "La lecture de cette image a pris trop de temps.", "Reading this image took too long.";
     image_no_ocr: "Windows n’a aucune langue de reconnaissance de texte. Ajoutez-en une dans Paramètres > Heure et langue.", "Windows has no text recognition language. Add one in Settings > Time & language.";
     tag_paste: "Coller", "Paste";
     just_now: "À l’instant", "Just now";
@@ -75,7 +77,7 @@ texts! {
     set_clipboard: "Garder un historique du presse-papiers", "Keep a clipboard history";
     set_clipboard_help: "Textes seulement, 30 jours au plus, chiffrés pour votre compte Windows. Tapez « pp » dans la barre pour les retrouver. Ce qui ressemble à un mot de passe n’est pas retenu, mais un mot de passe fait de mots ordinaires, ou au milieu d’un long texte, peut l’être. Désactiver efface tout.", "Text only, 30 days at most, encrypted for your Windows account. Type “cb” in the bar to find it. Anything that looks like a password is not kept, but a password made of ordinary words, or inside a long text, may be. Turning this off deletes everything.";
     set_images: "Lire aussi le texte des images et captures d’écran", "Also read text in images and screenshots";
-    set_images_help: "Dans les dossiers ci-dessus. Tout se passe sur cet ordinateur, après les autres documents.", "In the folders above. Everything happens on this computer, after the other documents.";
+    set_images_help: "Dans les dossiers ci-dessus. Tout se passe sur cet ordinateur, après les autres documents. Un mot de passe visible sur une capture sera indexé.", "In the folders above. Everything happens on this computer, after the other documents. A password visible in a screenshot will be indexed.";
     set_folders: "Dossiers dont le contenu est indexé", "Folders whose contents are indexed";
     set_folders_help: "Les clés, fichiers .env, coffres de mots de passe et profils de navigateur sont exclus. Un mot de passe écrit dans un document ordinaire sera indexé.", "Keys, .env files, password vaults and browser profiles are excluded. A password written in an ordinary document will be indexed.";
     unprotected: "Contenu non indexé : ce disque ne permet pas de réserver l’index à votre compte. Placez Volt sur un disque NTFS.", "Contents not indexed: this disk cannot keep the index private to your account. Put Volt on an NTFS disk.";

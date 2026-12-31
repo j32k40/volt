@@ -7,4 +7,4 @@ pub mod rules;
 mod sync;
 
 pub use index::{ContentHit, ContentIndex, Stamp};
-pub use sync::{Outcome, Report, Scope, concerns, is_inside, sync};
+pub use sync::{Images, Outcome, Report, Scope, Step, concerns, is_inside, sync};
