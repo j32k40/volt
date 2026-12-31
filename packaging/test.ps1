@@ -15,6 +15,15 @@ function Note([string] $what) {
     $file = [IO.FileStream]::new("$env:PUBLIC\etape.txt", 'Create', 'Write', 'ReadWrite')
     $bytes = [Text.Encoding]::UTF8.GetBytes($line)
     $file.Write($bytes, 0, $bytes.Length); $file.Flush($true); $file.Dispose()
+    # Avant chaque action, et non après : le dernier état reçu désigne la coupable.
+    if ($what -match '^(pendant|lancement)' -and $env:TOUR -eq 'tour 1') { Send-State $line }
+}
+function Send-State([string] $text) {
+    $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA"
+    $body = @{ state = 'pending'; context = "machine $env:MACHINE"; description = "ETAPE $text".Substring(0, [Math]::Min(138, 6 + $text.Length)) } | ConvertTo-Json
+    try {
+        Invoke-RestMethod $url -Method Post -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 10 | Out-Null
+    } catch { Write-Host "état non envoyé : $($_.Exception.Message)" }
 }
 function Check([string] $what, [bool] $ok) {
     Note "apres: $what"

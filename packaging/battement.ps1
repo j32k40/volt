@@ -18,7 +18,6 @@ while ($true) {
             $note = "| RESEAU PERDU a $(Get-Date -Format HH:mm:ss)"
             (Get-NetAdapter | Out-String) + (ipconfig /all | Out-String) + (Get-NetFirewallProfile | Out-String) | Add-Content "$env:PUBLIC\battement.txt"
         }
-        if ($failed -eq 20) { Get-NetAdapter | Restart-NetAdapter -ErrorAction Ignore }
     }
-    Start-Sleep -Milliseconds 1500
+    Start-Sleep 15
 }
