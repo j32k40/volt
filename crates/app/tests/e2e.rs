@@ -80,10 +80,14 @@ fn wait<T>(what: &str, limit: Duration, mut check: impl FnMut() -> Option<T>) ->
 }
 
 fn save(window: Window, name: &str) {
-    let shot = window.capture().unwrap();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/screenshots");
     std::fs::create_dir_all(&dir).unwrap();
-    let file = std::fs::File::create(dir.join(format!("{name}.png"))).unwrap();
+    save_as(window, &dir.join(format!("{name}.png")));
+}
+
+fn save_as(window: Window, path: &Path) {
+    let shot = window.capture().unwrap();
+    let file = std::fs::File::create(path).unwrap();
     let mut png = png::Encoder::new(file, shot.width, shot.height);
     png.set_color(png::ColorType::Rgba);
     png.write_header()
@@ -247,6 +251,26 @@ fn the_real_app_from_end_to_end() {
     );
     ask(bar, hotkey, "quetzalcoatlus");
     save(bar, "5-contenu");
+    close(bar);
+
+    // Images : de vraies captures de la barre, l'une enregistrée, l'autre copiée.
+    ask(bar, hotkey, "hippocampe");
+    let picture = docs.join("capture.png");
+    save_as(bar, &picture);
+    close(bar);
+    wait_for_path(bar, hotkey, "hippocampe", &picture, limit);
+    ask(bar, hotkey, "coelacanthe");
+    clipboard::copy_image(&bar.capture().unwrap()).unwrap();
+    close(bar);
+    ask(bar, hotkey, "ocr");
+    testing::press(VK_RETURN).unwrap();
+    wait("texte de l'image", Duration::from_secs(30), || {
+        testing::clipboard_text()
+            .contains("coelacanthe")
+            .then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    save(bar, "10-ocr");
     close(bar);
 
     // Noms : disque entier parcouru, puis changements en direct.

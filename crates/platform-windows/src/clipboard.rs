@@ -144,6 +144,30 @@ pub fn copy_marked(text: &str, mark: &str) -> Result<()> {
     ])
 }
 
+/// Copie une image comme le fait l'outil Capture d'écran.
+#[cfg(feature = "testing")]
+pub fn copy_image(image: &crate::testing::Capture) -> Result<()> {
+    let mut dib = Vec::new();
+    dib.extend(40u32.to_le_bytes());
+    dib.extend(image.width.to_le_bytes());
+    dib.extend(image.height.to_le_bytes());
+    // Un plan, 32 bits par pixel, puis des valeurs par défaut.
+    dib.extend([1, 0, 32, 0]);
+    dib.resize(40, 0);
+    // De bas en haut, en bleu, vert, rouge.
+    for line in image.rgba.chunks_exact(4 * image.width as usize).rev() {
+        for [r, g, b, a] in line.as_chunks::<4>().0 {
+            dib.extend([b, g, r, a]);
+        }
+    }
+    let units = dib
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| u16::from_le_bytes(*p));
+    put(&[(u32::from(CF_DIB.0), &units.collect::<Vec<_>>())])
+}
+
 /// Image du presse-papiers, en fichier BMP d'au plus `max` octets environ.
 pub fn image(max: usize) -> Result<Option<Vec<u8>>> {
     let open = Clipboard::open(None)?;

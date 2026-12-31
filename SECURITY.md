@@ -12,7 +12,7 @@ Seule la dernière version publiée reçoit des corrections.
 - Aucune connexion réseau. Une recherche web ouvre votre navigateur.
 - Jamais de droits d'administrateur, sauf pour installer ou retirer le service NTFS
   optionnel, avec l'accord demandé par Windows.
-- Les PDF et fichiers Office sont lus dans un processus isolé, sans réseau ni accès
+- Les PDF, fichiers Office et images sont lus dans un processus isolé, sans réseau ni accès
   à vos fichiers.
 - L'index est lisible par vous seul. Sur une clé USB en FAT ou exFAT, qui ne permet pas
   cette protection, aucun index n'est écrit et le contenu n'est pas indexé.
