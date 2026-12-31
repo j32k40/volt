@@ -273,6 +273,7 @@ impl State {
         let opened = crate::settings::open(
             &self.config.borrow(),
             service::is_installed(),
+            self.is_dark(),
             self.texts.get(),
             move |config, want| {
                 // D'abord ce qui peut échouer : l'accord de Windows n'est demandé qu'une fois.
@@ -367,13 +368,16 @@ impl State {
         }
     }
 
-    fn set_theme(&self, bar: &Bar) {
-        let dark = match self.config.borrow().theme {
+    fn is_dark(&self) -> bool {
+        match self.config.borrow().theme {
             ThemeChoice::Dark => true,
             ThemeChoice::Light => false,
             ThemeChoice::System => system::prefers_dark(),
-        };
-        bar.global::<Theme>().set_dark(dark);
+        }
+    }
+
+    fn set_theme(&self, bar: &Bar) {
+        bar.global::<Theme>().set_dark(self.is_dark());
     }
 
     fn show(self: &Rc<Self>) {

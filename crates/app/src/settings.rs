@@ -19,11 +19,13 @@ const LANGUAGES: [Language; 3] = [Language::System, Language::Fr, Language::En];
 pub fn open(
     config: &Config,
     fast: bool,
+    dark: bool,
     t: &'static Texts,
     save: impl Fn(Config, bool) -> Result<(), String> + 'static,
 ) -> Result<Settings, PlatformError> {
     let ui = Settings::new()?;
     ui.set_t(texts(t));
+    ui.invoke_use_theme(dark);
     ui.set_hotkey(config.hotkey.as_str().into());
     ui.set_theme(position(&THEMES, &config.theme));
     ui.set_language(position(&LANGUAGES, &config.language));

@@ -7,6 +7,7 @@
 use crate::Result;
 use crate::input::{OURS, another_app_is_in_front, is_down, replace};
 use crate::message::MessageWindow;
+use std::time::{Duration, Instant};
 use volt_core::snippets::{Expander, TextShortcut, Typed, accented};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -24,6 +25,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongW, GetWindowThreadProcessId, MSG, PM_NOREMOVE, PeekMessageW, RI_KEY_BREAK,
     RI_KEY_E0, WM_INPUT,
 };
+
+/// Une touche comme Ctrl, pressée depuis moins longtemps, est encore tenue pour la lettre qui
+/// la suit, même si Windows la dit déjà relâchée : Volt lit les frappes avec un léger retard.
+const RECENT: Duration = Duration::from_secs(1);
 
 /// Suivi actif jusqu'à la destruction de cette valeur. Un seul par processus : détruire
 /// l'ancien avant de créer le suivant.
@@ -112,6 +117,8 @@ struct Keyboard {
     ctrl: bool,
     alt: bool,
     win: bool,
+    /// Dernier appui sur l'une des quatre.
+    modifier_at: Option<Instant>,
     /// Accent tapé, qui attend sa lettre.
     accent: Option<char>,
     /// Champ qui a reçu la dernière touche.
@@ -126,6 +133,7 @@ impl Keyboard {
             ctrl: false,
             alt: false,
             win: false,
+            modifier_at: None,
             accent: None,
             focus: 0,
         }
@@ -147,6 +155,9 @@ impl Keyboard {
         };
         if let Some(modifier) = modifier {
             *modifier = down;
+            if down {
+                self.modifier_at = Some(Instant::now());
+            }
             return;
         }
         if !down || matches!(vk, VK_CAPITAL | VK_NUMLOCK | VK_SCROLL) {
@@ -161,10 +172,12 @@ impl Keyboard {
             self.accent = None;
             self.expander.press(Typed::Elsewhere);
             // Une touche relâchée pendant que l'écran était verrouillé n'est pas signalée.
-            self.shift &= is_down(VK_SHIFT);
-            self.ctrl &= is_down(VK_CONTROL);
-            self.alt &= is_down(VK_MENU);
-            self.win &= is_down(VK_LWIN) || is_down(VK_RWIN);
+            if self.modifier_at.is_none_or(|at| at.elapsed() > RECENT) {
+                self.shift &= is_down(VK_SHIFT);
+                self.ctrl &= is_down(VK_CONTROL);
+                self.alt &= is_down(VK_MENU);
+                self.win &= is_down(VK_LWIN) || is_down(VK_RWIN);
+            }
         }
         if password || !another_app_is_in_front() {
             self.accent = None;
