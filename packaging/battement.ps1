@@ -19,5 +19,5 @@ while ($true) {
             (Get-NetAdapter | Out-String) + (ipconfig /all | Out-String) + (Get-NetFirewallProfile | Out-String) | Add-Content "$env:PUBLIC\battement.txt"
         }
     }
-    Start-Sleep 15
+    Start-Sleep 5
 }
