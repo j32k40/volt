@@ -37,3 +37,11 @@ Choix réversibles, tranchés sans demander, avec leur raison.
 | 31 | Avec le service NTFS, tout est relu une heure après le lancement. | Le journal ne dit pas qu'un dossier est devenu interdit : ses noms resteraient visibles. |
 | 32 | Les parties de l'index de contenu sont fusionnées après un retrait. | Sinon, le texte d'un document supprimé reste dans les fichiers de l'index. |
 | 33 | Faute de frappe acceptée : une seule, sur un mot d'au moins quatre lettres. Synonymes des commandes : par leur début seulement. | Au-delà, les résultats sans rapport passent devant les bons. |
+| 34 | Historique du presse-papiers désactivé au départ. | Il retient des textes privés : c'est à l'utilisateur de le décider. Taper « presse-papiers » dans la barre mène au réglage. |
+| 35 | Chiffrement par DPAPI plutôt qu'avec une crate de chiffrement. | Windows garde la clé, liée au compte : rien à stocker ni à inventer. |
+| 36 | Tout texte qui ressemble à un secret est écarté, même au risque d'oublier un texte ordinaire. | Oublier une copie est sans gravité ; retenir un mot de passe ne l'est pas. |
+| 37 | Frappe suivie par « raw input », et non par un crochet clavier (`WH_KEYBOARD_LL`). | Un crochet passe avant toutes les applis : lent ou bloqué, il ralentirait toute la frappe. Ici, Volt ne reçoit qu'une copie. |
+| 38 | Une abréviation est remplacée à l'espace ou au signe qui la termine, jamais après Entrée ou Tab. | Remplacer en plein mot surprendrait ; après Entrée, le message est déjà parti. |
+| 39 | Le texte d'une abréviation est saisi au clavier, sans passer par le presse-papiers. | Le presse-papiers de l'utilisateur reste intact. |
+| 40 | Un remplacement attend le relâchement de Maj, Ctrl et Alt, et réécrit ce qui a été tapé entre-temps. | Avec AltGr tenue, Retour arrière effacerait un mot entier. Relâcher ces touches à la place de l'utilisateur risquerait d'en laisser une bloquée. |
+| 41 | L'historique est écrit sur le fil de travail, à chaque copie. | Un autre fil pourrait perdre un « oublier » demandé juste avant la fermeture. On ne cherche pas dans Volt pendant qu'on copie. |

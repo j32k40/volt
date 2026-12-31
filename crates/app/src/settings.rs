@@ -5,6 +5,7 @@ use std::rc::Rc;
 use volt_core::config::{Config, Language, Theme};
 use volt_core::hotkey::Hotkey;
 use volt_core::lang::Texts;
+use volt_core::snippets::TextShortcut;
 use volt_core::web::{WebShortcut, is_valid_template};
 use volt_platform_windows::dialog;
 use volt_ui::slint::{ComponentHandle, Model, PlatformError, SharedString, VecModel};
@@ -18,11 +19,13 @@ const LANGUAGES: [Language; 3] = [Language::System, Language::Fr, Language::En];
 pub fn open(
     config: &Config,
     fast: bool,
+    dark: bool,
     t: &'static Texts,
     save: impl Fn(Config, bool) -> Result<(), String> + 'static,
 ) -> Result<Settings, PlatformError> {
     let ui = Settings::new()?;
     ui.set_t(texts(t));
+    ui.invoke_use_theme(dark);
     ui.set_hotkey(config.hotkey.as_str().into());
     ui.set_theme(position(&THEMES, &config.theme));
     ui.set_language(position(&LANGUAGES, &config.language));
@@ -35,6 +38,13 @@ pub fn open(
         .map(|s| format!("{}, {}, {}", s.keyword, s.name, s.url))
         .collect();
     ui.set_shortcuts(lines.join("\n").into());
+    let lines: Vec<String> = config
+        .text_shortcuts
+        .iter()
+        .map(TextShortcut::to_line)
+        .collect();
+    ui.set_texts(lines.join("\n").into());
+    ui.set_clipboard(config.clipboard_history);
     let folders: Rc<VecModel<SharedString>> = Rc::new(
         config
             .content_folders
@@ -126,6 +136,8 @@ fn read(ui: &Settings, t: &Texts) -> Result<Config, String> {
         start_with_windows: ui.get_startup(),
         search_engine: engine,
         web_shortcuts: shortcuts(&ui.get_shortcuts(), t)?,
+        text_shortcuts: text_shortcuts(&ui.get_texts(), t)?,
+        clipboard_history: ui.get_clipboard(),
         content_folders: ui.get_folders().iter().map(String::from).collect(),
     })
 }
@@ -151,6 +163,18 @@ fn shortcuts(text: &str, t: &Texts) -> Result<Vec<WebShortcut>, String> {
     Ok(out)
 }
 
+fn text_shortcuts(text: &str, t: &Texts) -> Result<Vec<TextShortcut>, String> {
+    let mut out: Vec<TextShortcut> = Vec::new();
+    let lines = text.lines().enumerate();
+    for (n, line) in lines.filter(|(_, l)| !l.trim().is_empty()) {
+        let shortcut = TextShortcut::from_line(line)
+            .filter(|new| out.iter().all(|s| s.keyword != new.keyword))
+            .ok_or_else(|| format!("{} {}", t.set_texts_bad, n + 1))?;
+        out.push(shortcut);
+    }
+    Ok(out)
+}
+
 fn texts(t: &Texts) -> SettingsTexts {
     SettingsTexts {
         title: t.settings.into(),
@@ -168,6 +192,10 @@ fn texts(t: &Texts) -> SettingsTexts {
         engine_help: t.set_engine_help.into(),
         shortcuts: t.set_shortcuts.into(),
         shortcuts_help: t.set_shortcuts_help.into(),
+        texts: t.set_texts.into(),
+        texts_help: t.set_texts_help.into(),
+        clipboard: t.set_clipboard.into(),
+        clipboard_help: t.set_clipboard_help.into(),
         folders: t.set_folders.into(),
         folders_help: t.set_folders_help.into(),
         add: t.add_folder.into(),

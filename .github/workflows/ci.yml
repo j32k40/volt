@@ -43,7 +43,7 @@ jobs:
       # Crée, monte puis retire un disque virtuel.
       - name: Essai d'un disque qui arrive et repart
         if: success() || failure()
-        run: cargo test -p volt-platform-windows --locked --test windows -- --ignored --nocapture
+        run: cargo test -p volt-platform-windows --features testing --locked --test windows -- --ignored --nocapture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

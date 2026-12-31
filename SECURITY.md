@@ -23,11 +23,17 @@ Seule la dernière version publiée reçoit des corrections.
   ordinaire d'un dossier choisi sera dans l'index. Les clés privées, `.env`, coffres
   de mots de passe et profils de navigateur sont exclus d'après leur nom, leur
   emplacement ou leur en-tête : ce n'est pas une garantie absolue.
+- **L'historique du presse-papiers est désactivé au départ.** Activé, il est chiffré pour
+  votre compte Windows et écarte ce qui ressemble à un secret. Un mot de passe fait de mots
+  ordinaires, ou noyé dans un long texte, peut lui échapper.
+- **Les raccourcis de texte lisent les touches pressées** dans les autres applis, pour y
+  reconnaître vos abréviations. Rien n'est enregistré, et rien n'est lu si vous n'en avez
+  défini aucun.
 - **Les programmes ne sont pas signés.** Windows peut afficher un avertissement.
   Vérifiez l'empreinte SHA-256 publiée avec chaque version :
 
   ```powershell
-  Get-FileHash .\volt-1.1.0-setup.exe
+  Get-FileHash .\volt-1.2.0-setup.exe
   ```
 
 Détails : [modèle de menace](docs/THREAT_MODEL.md).

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 use volt::confirm::{self, Answer, Pending};
-use volt::engine::{Action, Item};
+use volt::engine::{Action, BROWSE_QUERY, Item};
 use volt_core::config::{Config, Language, Theme as ThemeChoice};
 use volt_core::hotkey::Hotkey;
 use volt_core::lang::{Lang, Texts};
@@ -37,6 +37,7 @@ enum Key {
     Open,
     Reveal,
     CopyPath,
+    Forget,
 }
 
 struct State {
@@ -53,6 +54,8 @@ struct State {
     shown_at: Cell<Instant>,
     /// Touche pressée avant l'arrivée des résultats qu'elle vise.
     early: Cell<Option<Key>>,
+    /// Un texte de l'historique vient d'être oublié : garder la même position.
+    forgetting: Cell<bool>,
     /// Commande en attente d'une seconde validation.
     pending: RefCell<Option<Pending>>,
     requests: Sender<Request>,
@@ -123,6 +126,7 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
         shown_at: Cell::new(Instant::now()),
         asked: Cell::new(0),
         early: Cell::new(None),
+        forgetting: Cell::new(false),
         pending: RefCell::default(),
         requests,
         latest,
@@ -150,6 +154,8 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
     bar.on_revealed(move |row| s.key(row, Key::Reveal));
     let s = state.clone();
     bar.on_path_copied(move |row| s.key(row, Key::CopyPath));
+    let s = state.clone();
+    bar.on_forgotten(move |row| s.key(row, Key::Forget));
     let s = state.clone();
     bar.on_settings_requested(move || s.open_settings());
     // Références faibles : l'icône appartient à `state`, qui ne serait sinon jamais
@@ -203,6 +209,8 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
         .name("volt-version".into())
         .spawn(check);
     slint::run_event_loop_until_quit()?;
+    state.latest.next();
+    worker::finish(&state.requests);
     // Rompt les références croisées, pour que chaque ressource soit rendue.
     STATE.take();
     state.listener.take();
@@ -221,7 +229,6 @@ impl State {
         self.texts.set(texts);
         if let Some(bar) = self.bar.upgrade() {
             bar.set_placeholder(texts.placeholder.into());
-            bar.set_hints(texts.hints.into());
         }
         self.tray.set_open_text(texts.open_bar.into());
         self.tray.set_settings_text(texts.settings.into());
@@ -266,6 +273,7 @@ impl State {
         let opened = crate::settings::open(
             &self.config.borrow(),
             service::is_installed(),
+            self.is_dark(),
             self.texts.get(),
             move |config, want| {
                 // D'abord ce qui peut échouer : l'accord de Windows n'est demandé qu'une fois.
@@ -305,7 +313,7 @@ impl State {
 
     /// Touche pressée sur la ligne choisie. Si l'utilisateur tape plus vite que les
     /// résultats n'arrivent, elle attend ceux de sa dernière frappe.
-    fn key(&self, row: i32, key: Key) {
+    fn key(self: &Rc<Self>, row: i32, key: Key) {
         if self.shown.get() == self.asked.get() {
             self.act(row, key);
         } else {
@@ -313,16 +321,21 @@ impl State {
         }
     }
 
-    fn act(&self, row: i32, key: Key) {
-        let file: fn(Vec<u8>) -> Action = match key {
-            Key::Open => return self.activate(row),
-            Key::Reveal => Action::Reveal,
-            Key::CopyPath => Action::Copy,
+    fn act(self: &Rc<Self>, row: i32, key: Key) {
+        let action = match (key, self.action_at(row)) {
+            (Key::Open, _) => return self.activate(row),
+            (Key::Reveal, Some(Action::Open(path))) => Action::Reveal(path),
+            (Key::CopyPath, Some(Action::Open(path))) => Action::Copy(path),
+            (Key::CopyPath, Some(Action::Paste(text))) => Action::Copy(text.into_bytes()),
+            (Key::Forget, Some(Action::Paste(text))) => {
+                self.forgetting.set(true);
+                let _ = self.requests.send(Request::Forget(text));
+                return;
+            }
+            _ => return,
         };
-        if let Some(Action::Open(path)) = self.action_at(row) {
-            self.hide();
-            let _ = self.requests.send(Request::Run(file(path)));
-        }
+        self.hide();
+        let _ = self.requests.send(Request::Run(action));
     }
 
     fn action_at(&self, row: i32) -> Option<Action> {
@@ -355,13 +368,16 @@ impl State {
         }
     }
 
-    fn set_theme(&self, bar: &Bar) {
-        let dark = match self.config.borrow().theme {
+    fn is_dark(&self) -> bool {
+        match self.config.borrow().theme {
             ThemeChoice::Dark => true,
             ThemeChoice::Light => false,
             ThemeChoice::System => system::prefers_dark(),
-        };
-        bar.global::<Theme>().set_dark(dark);
+        }
+    }
+
+    fn set_theme(&self, bar: &Bar) {
+        bar.global::<Theme>().set_dark(self.is_dark());
     }
 
     fn show(self: &Rc<Self>) {
@@ -519,7 +535,7 @@ impl State {
                     tag: i.tag.into(),
                     has_icon: icon.is_some(),
                     icon: icon.map_or_else(slint::Image::default, |i| image(i)),
-                    is_file: matches!(i.action, Action::Open(_)),
+                    hints: i.hints.into(),
                 }
             })
             .collect();
@@ -532,9 +548,14 @@ impl State {
         let too_soon = bar.get_current() == 0
             && self.pending.borrow().is_none()
             && self.shown_at.get().elapsed() < REACTION;
-        let current = (refined && !too_soon)
+        let mut current = (refined && !too_soon)
             .then(|| items.iter().position(|i| same(i) == Some(true)))
             .flatten();
+        if self.forgetting.take() && refined && current.is_none() {
+            // La ligne suivante a pris la place du texte oublié.
+            let row = usize::try_from(bar.get_current()).unwrap_or(0);
+            current = Some(row.min(items.len().saturating_sub(1)));
+        }
         self.rows.set_vec(rows);
         self.items.replace(items);
         bar.set_current(current.unwrap_or(0) as i32);
@@ -542,6 +563,15 @@ impl State {
         let pending = self.pending.take().filter(|_| refined);
         if let Some(pending) = pending {
             self.ask_to_confirm(pending);
+        }
+    }
+
+    /// Montre l'historique : la suite de la saisie y cherche.
+    fn browse(&self) {
+        if let Some(bar) = self.bar.upgrade() {
+            bar.set_query(BROWSE_QUERY.into());
+            bar.invoke_cursor_to_end();
+            self.search(BROWSE_QUERY);
         }
     }
 
@@ -553,21 +583,30 @@ impl State {
             .iter()
             .position(|i| i.action == pending.action);
         if let Some(row) = row {
+            let texts = self.texts.get();
+            let hint = match pending.action {
+                Action::ClearHistory => texts.clear_hint,
+                _ => texts.confirm_hint,
+            };
             self.edit_row(row, |data| {
-                data.subtitle = self.texts.get().confirm_hint.into();
-                data.tag = self.texts.get().confirm.into();
+                data.subtitle = hint.into();
+                data.tag = texts.confirm.into();
             });
             self.pending.replace(Some(pending));
         }
     }
 
-    fn activate(&self, row: i32) {
+    fn activate(self: &Rc<Self>, row: i32) {
         let Some(action) = self.action_at(row) else {
             return;
         };
-        if let Action::System(command) = action
-            && command.needs_confirmation()
-        {
+        match action {
+            Action::Nothing => return,
+            Action::Settings => return self.open_settings(),
+            Action::Browse => return self.browse(),
+            _ => {}
+        }
+        if action.needs_confirmation() {
             let now = Instant::now();
             let answer = confirm::answer(self.pending.borrow().as_ref(), &action, now);
             match answer {

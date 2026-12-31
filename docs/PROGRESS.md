@@ -8,8 +8,8 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 | Version | État |
 | --- | --- |
 | [1.0.1](https://github.com/j32k40/volt/releases/tag/v1.0.1) | publiée le 31 décembre 2026 |
-| [1.1.0](https://github.com/j32k40/volt/releases/tag/v1.1.0) | en cours de publication |
-| 1.2 | verte sous Windows, [demande de fusion 2](https://github.com/j32k40/volt/pull/2) |
+| [1.1.0](https://github.com/j32k40/volt/releases/tag/v1.1.0) | publiée le 31 décembre 2026 |
+| [1.2.0](https://github.com/j32k40/volt/releases/tag/v1.2.0) | en cours de publication |
 | 1.3 | verte sous Windows, [demande de fusion 3](https://github.com/j32k40/volt/pull/3) |
 | 1.4 | codée, [demande de fusion 4](https://github.com/j32k40/volt/pull/4) |
 
@@ -58,7 +58,7 @@ Outils de l'enquête : branche `essai/gel`.
 
 ## Où reprendre
 
-Publier dans l'ordre 1.1, 1.2, 1.3. Puis la 1.4 : modèle de menace, relecture indépendante,
+Publier la 1.2, puis la 1.3. Puis la 1.4 : modèle de menace, relecture indépendante,
 mesures.
 
 ## Mesures
@@ -79,6 +79,7 @@ Version optimisée, machines `windows-latest` de GitHub (4 cœurs, 16 Go).
 
 Version 1.1.0, EPYC 7763 : barre visible en 49,5 ms (p95) ; frappe sur 1 M de noms en 2,4 ms ;
 contenu en 0,8 ms ; 132,5 Mo de mémoire privée au repos avec 1,51 M de noms.
+Version 1.2.0, EPYC 9V74 : 49,2 ms ; 2,6 ms ; 0,9 ms ; 132,4 Mo.
 
 L'index d'un million de noms occupe 72 Mo. Service NTFS : 1,41 M de noms listés en
 11 à 15 s (version de débogage).
@@ -106,3 +107,10 @@ Ce que la CI ne peut pas vérifier :
 - refus de l'UAC pendant la désinstallation : rien ne doit être retiré ;
 - pause de l'indexation du contenu sur batterie ;
 - avertissement SmartScreen : les fichiers ne sont pas signés.
+
+Depuis la 1.2 :
+
+- raccourcis de texte avec AltGr, le verrouillage des majuscules, le pavé numérique et les
+  accents en deux touches (« ^ » puis « e ») ;
+- raccourcis de texte dans vos applis habituelles : navigateur, messagerie, Word ;
+- copie d'un mot de passe depuis votre gestionnaire : il ne doit pas apparaître avec `pp`.

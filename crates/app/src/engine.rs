@@ -4,6 +4,7 @@ use volt_core::apps::App;
 use volt_core::commands::SystemCommand;
 use volt_core::config::Config;
 use volt_core::fuzzy::Fuzzy;
+use volt_core::history::{Entry, History};
 use volt_core::lang::Texts;
 use volt_core::usage::Usage;
 use volt_core::{calc, text, units, web};
@@ -27,8 +28,17 @@ pub enum Action {
     OpenUrl(String),
     /// Texte en WTF-8, pour copier un chemin sans perte.
     Copy(Vec<u8>),
+    /// Colle ce texte dans l'appli précédente.
+    Paste(String),
     /// À exécuter seulement après confirmation si la commande l'exige.
     System(SystemCommand),
+    /// Montre l'historique du presse-papiers.
+    Browse,
+    /// Vide l'historique, après confirmation.
+    ClearHistory,
+    Settings,
+    /// Simple message : rien à faire.
+    Nothing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +48,8 @@ pub struct Item {
     pub tag: &'static str,
     pub action: Action,
     pub icon: Option<IconKey>,
+    /// Rappel des touches utiles pour cette ligne, vide s'il n'y en a pas.
+    pub hints: &'static str,
 }
 
 /// Icône d'un résultat. Les fichiers d'un même type partagent la même.
@@ -67,7 +79,22 @@ impl Action {
             Self::Launch(app) => Some(format!("app:{}", app.id)),
             Self::System(c) => Some(c.id().to_owned()),
             Self::Open(path) => Some(file_id(path)),
-            Self::OpenUrl(_) | Self::Copy(_) | Self::Reveal(_) => None,
+            Self::OpenUrl(_)
+            | Self::Copy(_)
+            | Self::Reveal(_)
+            | Self::Paste(_)
+            | Self::Browse
+            | Self::ClearHistory
+            | Self::Settings
+            | Self::Nothing => None,
+        }
+    }
+
+    pub fn needs_confirmation(&self) -> bool {
+        match self {
+            Self::System(command) => command.needs_confirmation(),
+            Self::ClearHistory => true,
+            _ => false,
         }
     }
 }
@@ -104,8 +131,25 @@ pub struct Sources<'a> {
     pub usage: &'a Usage,
     pub files: &'a [FileHit],
     pub passages: &'a [Passage],
+    /// Absent s'il est désactivé.
+    pub history: Option<&'a History>,
     pub texts: &'static Texts,
     pub now: u64,
+}
+
+/// Mots qui ouvrent l'historique, seuls ou suivis d'une recherche.
+const BROWSE: &[&str] = &["pp", "cb", "presse-papiers", "clipboard"];
+/// Ce que Volt écrit dans la barre pour l'ouvrir.
+pub const BROWSE_QUERY: &str = "pp ";
+/// Une liste plus longue serait plus vite parcourue en tapant un mot.
+const MAX_HISTORY: usize = 50;
+const MAX_CLIP: usize = 90;
+
+/// Recherche dans l'historique demandée par cette saisie.
+fn browsing(query: &str) -> Option<&str> {
+    let (first, rest) = query.split_once(char::is_whitespace).unwrap_or((query, ""));
+    let first = text::fold(first);
+    BROWSE.contains(&first.as_str()).then_some(rest)
 }
 
 impl Sources<'_> {
@@ -114,7 +158,17 @@ impl Sources<'_> {
         if query.is_empty() {
             return Vec::new();
         }
-        let mut items: Vec<Item> = self.answer(query).into_iter().collect();
+        let mut items = Vec::new();
+        if let Some(filter) = browsing(query) {
+            if let Some(history) = self.history {
+                return self.clipboard(history, filter);
+            }
+            // Désactivé, l'historique ne doit pas cacher les autres résultats.
+            let t = self.texts;
+            items.push(self.message(t.clipboard, t.clipboard_off, t.settings, Action::Settings));
+        }
+        items.extend(self.answer(query));
+        items.extend(self.text_shortcut(query));
         let shortcut = web::match_shortcut(&self.config.web_shortcuts, query).and_then(|(s, q)| {
             Some(self.web(&format!("{} : {q}", s.name), web::build_url(&s.url, q)?))
         });
@@ -148,6 +202,65 @@ impl Sources<'_> {
         items
     }
 
+    fn message(&self, title: &str, subtitle: &str, tag: &'static str, action: Action) -> Item {
+        Item {
+            title: title.into(),
+            subtitle: subtitle.into(),
+            tag,
+            action,
+            icon: None,
+            hints: "",
+        }
+    }
+
+    fn clipboard(&self, history: &History, filter: &str) -> Vec<Item> {
+        let t = self.texts;
+        let found = history.search(filter).take(MAX_HISTORY);
+        let mut items: Vec<Item> = found.map(|entry| self.clip(entry)).collect();
+        if history.is_empty() {
+            items.push(self.message(t.clipboard, t.clipboard_empty, "", Action::Nothing));
+        } else if items.is_empty() {
+            items.push(self.message(t.clipboard, t.clipboard_none, "", Action::Nothing));
+        } else if filter.trim().is_empty() {
+            let clear = Action::ClearHistory;
+            items.push(self.message(t.clipboard_clear, "", t.tag_command, clear));
+        }
+        items
+    }
+
+    fn clip(&self, entry: &Entry) -> Item {
+        let t = self.texts;
+        let age = self.now.saturating_sub(entry.at) / 60;
+        let age = match age {
+            0 => t.just_now.to_owned(),
+            1..60 => format!("{age} {}", t.minutes),
+            60..1440 => format!("{} {}", age / 60, t.hours),
+            _ => format!("{} {}", age / 1440, t.days),
+        };
+        Item {
+            title: one_line(&entry.text),
+            subtitle: age,
+            tag: t.tag_paste,
+            action: Action::Paste(entry.text.clone()),
+            icon: None,
+            hints: t.hints_clip,
+        }
+    }
+
+    /// Une abréviation tapée dans la barre propose aussi son texte.
+    fn text_shortcut(&self, query: &str) -> Option<Item> {
+        let shortcuts = &self.config.text_shortcuts;
+        let found = shortcuts.iter().find(|s| s.keyword == query)?;
+        Some(Item {
+            title: one_line(&found.text),
+            subtitle: text::display_safe(&found.keyword),
+            tag: self.texts.tag_paste,
+            action: Action::Paste(found.text.clone()),
+            icon: None,
+            hints: self.texts.hints_text,
+        })
+    }
+
     fn answer(&self, query: &str) -> Option<Item> {
         let value = calc::eval(query, self.texts.lang)
             .map(calc::format)
@@ -161,6 +274,7 @@ impl Sources<'_> {
             tag: self.texts.tag_copy,
             action: Action::Copy(value.into_bytes()),
             icon: None,
+            hints: "",
         })
     }
 
@@ -213,6 +327,7 @@ impl Sources<'_> {
             },
             action: Action::Open(path.to_vec()),
             icon: Some(icon),
+            hints: self.texts.hints,
         }
     }
 
@@ -223,6 +338,7 @@ impl Sources<'_> {
             tag: self.texts.tag_web,
             action: Action::OpenUrl(url),
             icon: None,
+            hints: "",
         }
     }
 
@@ -236,6 +352,12 @@ impl Sources<'_> {
             {
                 found.push(self.command(1, name, command));
             }
+        }
+        let browse = |name: &&str| fuzzy.begins(name);
+        if ["Presse-papiers", "Clipboard"].iter().any(browse) {
+            let texts = self.texts;
+            let item = self.named(1, texts.clipboard, texts.tag_command, Action::Browse, None);
+            found.push(item);
         }
         found
     }
@@ -280,9 +402,22 @@ impl Sources<'_> {
             tag,
             action,
             icon,
+            hints: "",
         };
         (self.usage.rank(score, &id, self.now), item)
     }
+}
+
+/// Début d'un texte, sur une ligne.
+fn one_line(text: &str) -> String {
+    // De quoi remplir la ligne, sans relire un long texte entier.
+    let start: String = text.trim_start().chars().take(4 * MAX_CLIP).collect();
+    let words: Vec<&str> = start.split_whitespace().collect();
+    let mut out = text::display_safe(&words.join(" "));
+    if out.chars().count() > MAX_CLIP {
+        out = out.chars().take(MAX_CLIP - 1).chain(['…']).collect();
+    }
+    out
 }
 
 /// Vrai si ouvrir ce fichier lance un programme : l'étiquette le dit, car un nom ou une
@@ -355,6 +490,7 @@ mod tests {
                 path: br"C:\c\note.md".to_vec(),
                 excerpt: "…fin de mois…".into(),
             }],
+            history: None,
             texts: Lang::Fr.texts(),
             now: 1_000,
         }
@@ -392,6 +528,7 @@ mod tests {
             };
             let source = Sources {
                 apps: &[app("Paint"), app("Notepad")],
+                history: None,
                 config: &Config::default(),
                 usage: &Usage::default(),
                 files: &[FileHit {
@@ -423,6 +560,7 @@ mod tests {
                 usage: &Usage::default(),
                 files: &[],
                 passages: &[],
+                history: None,
                 texts,
                 now: 0,
             };
@@ -480,6 +618,50 @@ mod tests {
             (items[2].subtitle.as_str(), items[4].subtitle.as_str()),
             (r"C:\b", "…fin de mois…")
         );
+    }
+
+    #[test]
+    fn copied_texts_are_listed_and_searched() {
+        let mut history = History::default();
+        history.add("  Bonjour\n  à tous", 0);
+        history.add("Au revoir", 5 * 3600);
+        let shortcut = volt_core::snippets::TextShortcut::from_line("cdt, Cordialement");
+        let config = Config {
+            text_shortcuts: shortcut.into_iter().collect(),
+            ..Config::default()
+        };
+        let texts = Lang::Fr.texts();
+        let ask = |query: &str, history: Option<&History>| {
+            Sources {
+                apps: &[],
+                config: &config,
+                usage: &Usage::default(),
+                files: &[],
+                passages: &[],
+                history,
+                texts,
+                now: 5 * 3600 + 120,
+            }
+            .results(query)
+        };
+        let all = ask("pp", Some(&history));
+        let shown: Vec<_> = all.iter().map(|i| (&*i.title, &*i.subtitle)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("Au revoir", "2 min"),
+                ("Bonjour à tous", "5 h"),
+                (texts.clipboard_clear, "")
+            ]
+        );
+        assert!(all[2].action.needs_confirmation());
+        let found = ask("Presse-Papiers bonjour", Some(&history));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].action, Action::Paste("  Bonjour\n  à tous".into()));
+        assert_eq!(ask("pp rien", Some(&history))[0].action, Action::Nothing);
+        assert_eq!(ask("cb", None)[0].action, Action::Settings);
+        assert_eq!(ask("presse", None)[0].action, Action::Browse);
+        assert_eq!(ask("cdt", None)[0].title, "Cordialement");
     }
 
     #[test]

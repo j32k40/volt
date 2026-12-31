@@ -2,6 +2,7 @@
 
 use crate::hotkey::Hotkey;
 use crate::lang::Lang;
+use crate::snippets::TextShortcut;
 use crate::web::{WebShortcut, is_valid_template};
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +36,9 @@ pub struct Config {
     pub search_engine: String,
     pub content_folders: Vec<String>,
     pub web_shortcuts: Vec<WebShortcut>,
+    pub text_shortcuts: Vec<TextShortcut>,
+    /// Désactivé au départ : à l'utilisateur de décider si ses copies sont retenues.
+    pub clipboard_history: bool,
 }
 
 impl Default for Config {
@@ -64,6 +68,8 @@ impl Default for Config {
                     "https://www.openstreetmap.org/search?query={q}",
                 ),
             ],
+            text_shortcuts: Vec::new(),
+            clipboard_history: false,
         }
     }
 }
@@ -101,6 +107,9 @@ impl Config {
         let shortcuts = c.web_shortcuts.len();
         c.web_shortcuts.retain(WebShortcut::is_valid);
         dropped |= c.web_shortcuts.len() < shortcuts;
+        let shortcuts = c.text_shortcuts.len();
+        c.text_shortcuts.retain(TextShortcut::is_valid);
+        dropped |= c.text_shortcuts.len() < shortcuts;
         Ok((c, dropped))
     }
 
@@ -118,6 +127,8 @@ mod tests {
         let c = Config {
             content_folders: vec![r"C:\Users\Zoé\Mes notes".into()],
             theme: Theme::Dark,
+            clipboard_history: true,
+            text_shortcuts: vec![TextShortcut::from_line(r"cdt, Cordialement,\nZoé").unwrap()],
             ..Config::default()
         };
         assert_eq!(

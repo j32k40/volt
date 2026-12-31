@@ -13,9 +13,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use volt::engine::{Action, FILE_CANDIDATES, FileHit, IconKey, Item, Passage, Sources};
 use volt_core::apps::App;
 use volt_core::config::Config;
+use volt_core::history::{History, MAX_TEXT};
 use volt_core::lang::Texts;
 use volt_core::usage::Usage;
-use volt_platform_windows::{Result, apps, com::Com, icon, icon::Icon, shell, system};
+use volt_platform_windows::{
+    Result, apps, clipboard, com::Com, icon, icon::Icon, input, shell, system, typing,
+};
 
 const ICON_SIZE: i32 = 56;
 const MAX_ICONS: usize = 256;
@@ -37,6 +40,21 @@ pub enum Request {
     Apps(Vec<App>),
     Passages(u64, Vec<Passage>),
     Used(String),
+    /// Texte que l'utilisateur vient de copier, dans n'importe quelle appli.
+    Copied(String),
+    /// Retirer ce texte de l'historique.
+    Forget(String),
+    /// Volt se ferme : répondre quand tout ce qui précède est fait.
+    Quit(Sender<()>),
+}
+
+/// Laisse finir ce qui a déjà été demandé, comme oublier un texte de l'historique.
+pub fn finish(requests: &Sender<Request>) {
+    const LIMIT: Duration = Duration::from_secs(3);
+    let (tx, rx) = channel();
+    if requests.send(Request::Quit(tx)).is_ok() {
+        let _ = rx.recv_timeout(LIMIT);
+    }
 }
 
 pub enum Reply {
@@ -166,11 +184,20 @@ pub fn start(
         passages,
         last: Search::default(),
         requests: tx.clone(),
+        history: None,
+        clipboard: None,
+        typing: None,
     };
     std::thread::Builder::new()
         .name("volt-worker".into())
         .spawn(move || {
             worker.refresh_apps();
+            if worker.config.clipboard_history {
+                worker.follow_clipboard();
+            } else if worker.storage.refuses_history() {
+                worker.report(worker.storage.delete_history());
+            }
+            worker.follow_typing();
             for request in rx {
                 worker.serve(request);
             }
@@ -207,6 +234,11 @@ struct Worker {
     passages: Sender<(u64, String)>,
     last: Search,
     requests: Sender<Request>,
+    /// Historique du presse-papiers et son suivi, absents s'il est désactivé.
+    history: Option<History>,
+    clipboard: Option<clipboard::Watcher>,
+    /// Suivi de la frappe, absent sans raccourci de texte.
+    typing: Option<typing::Watcher>,
 }
 
 /// Dernière recherche faite, et ce qu'elle a donné.
@@ -221,9 +253,18 @@ struct Search {
 impl Worker {
     fn serve(&mut self, request: Request) {
         match request {
-            Request::Opened => self.refresh_apps(),
+            Request::Opened => {
+                self.refresh_apps();
+                self.forget_old();
+            }
             Request::Search(n, text) if self.latest.is(n) => self.search(n, text),
             Request::Search(..) => {}
+            Request::Run(Action::ClearHistory) => {
+                if self.history.is_some() {
+                    self.history = Some(History::default());
+                    self.report(self.storage.delete_history());
+                }
+            }
             Request::Run(action) => self.run(action),
             Request::Configure(config, texts) => self.configure(*config, texts),
             Request::Reread => self.names.reread(),
@@ -244,6 +285,22 @@ impl Worker {
                 // Sans conséquence visible : un message rouvrirait la barre par-dessus
                 // l'appli qui vient d'être lancée.
                 let _ = self.storage.save_usage(&self.usage);
+            }
+            Request::Copied(text) => {
+                if self.history.as_mut().is_some_and(|h| h.add(&text, now())) {
+                    // Un échec ne perd que l'enregistrement. Le signaler ouvrirait la
+                    // barre à chaque copie.
+                    let _ = self.save_history();
+                }
+            }
+            Request::Quit(done) => drop(done.send(())),
+            Request::Forget(text) => {
+                if let Some(history) = &mut self.history {
+                    history.forget(&text);
+                    // Sinon, ce texte reviendrait au prochain lancement.
+                    self.report(self.save_history());
+                    self.refine();
+                }
             }
         }
     }
@@ -275,8 +332,68 @@ impl Worker {
         if let Err(why) = saved.and(applied) {
             (self.reply)(Reply::Failed(why));
         }
+        let texts_changed = config.text_shortcuts != self.config.text_shortcuts;
         self.config = config;
         self.texts = texts;
+        self.follow_clipboard();
+        if texts_changed {
+            self.follow_typing();
+        }
+    }
+
+    fn report(&self, done: std::io::Result<()>) {
+        if let Err(e) = done {
+            (self.reply)(Reply::Failed(e.to_string()));
+        }
+    }
+
+    /// Commence ou arrête de retenir ce qui est copié, selon le réglage. Désactiver efface
+    /// l'historique.
+    fn follow_clipboard(&mut self) {
+        if !self.config.clipboard_history {
+            // Sur un autre fil : une appli bloquée peut retenir le presse-papiers.
+            if let Some(watcher) = self.clipboard.take() {
+                std::thread::spawn(move || drop(watcher));
+            }
+            self.history = None;
+            self.report(self.storage.delete_history());
+        } else if self.clipboard.is_none() {
+            match self.storage.history() {
+                Ok(history) => self.history = Some(history),
+                Err(e) => return self.report(Err(e)),
+            }
+            self.forget_old();
+            let requests = self.requests.clone();
+            let copied = move |text| drop(requests.send(Request::Copied(text)));
+            match clipboard::Watcher::start(MAX_TEXT, copied) {
+                Ok(watcher) => self.clipboard = Some(watcher),
+                Err(e) => (self.reply)(Reply::Failed(e.message())),
+            }
+        }
+    }
+
+    fn follow_typing(&mut self) {
+        // L'ancien suivi doit être arrêté avant que le nouveau ne commence.
+        self.typing = None;
+        let shortcuts = self.config.text_shortcuts.clone();
+        if !shortcuts.is_empty() {
+            match typing::Watcher::start(shortcuts) {
+                Ok(watcher) => self.typing = Some(watcher),
+                Err(e) => (self.reply)(Reply::Failed(e.message())),
+            }
+        }
+    }
+
+    fn save_history(&self) -> std::io::Result<()> {
+        self.history
+            .as_ref()
+            .map_or(Ok(()), |history| self.storage.save_history(history))
+    }
+
+    fn forget_old(&mut self) {
+        if self.history.as_mut().is_some_and(|h| h.trim(now())) {
+            let _ = self.save_history();
+        }
     }
 
     fn search(&mut self, n: u64, text: String) {
@@ -317,6 +434,7 @@ impl Worker {
             usage: &self.usage,
             files,
             passages,
+            history: self.history.as_ref(),
             texts: self.texts,
             now: now(),
         }
@@ -411,8 +529,14 @@ fn execute(action: &Action) -> Result<()> {
         Action::Open(path) => shell::open_path(path),
         Action::Reveal(path) => shell::reveal(path),
         Action::OpenUrl(url) => shell::open_url(url),
-        Action::Copy(text) => shell::copy_text(text),
+        Action::Copy(text) => clipboard::copy(text),
+        Action::Paste(text) => {
+            clipboard::copy(text.as_bytes())?;
+            input::paste()
+        }
         Action::System(command) => system::run(*command),
+        // Traitées par la barre ou par le fil de travail.
+        Action::Browse | Action::ClearHistory | Action::Settings | Action::Nothing => Ok(()),
     }
 }
 

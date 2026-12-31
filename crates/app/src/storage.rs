@@ -4,9 +4,12 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use volt_core::config::Config;
+use volt_core::history::History;
 use volt_core::lang::Lang;
 use volt_core::usage::Usage;
-use volt_platform_windows::system;
+use volt_platform_windows::{protect, system};
+
+const HISTORY: &str = "clipboard.bin";
 
 #[derive(Clone)]
 pub struct Storage {
@@ -70,6 +73,16 @@ impl Storage {
     /// Le booléen dit si des réglages illisibles ont été écartés. Leur fichier est alors
     /// gardé sous `settings.invalid.toml`.
     pub fn config(&self) -> (Config, bool) {
+        let (mut config, dropped) = self.read_config();
+        // L'historique n'existe que si l'utilisateur l'a activé. Des réglages abîmés ne
+        // doivent ni l'arrêter, ni le faire effacer au prochain enregistrement.
+        if self.dir.join(HISTORY).exists() && !self.refuses_history() {
+            config.clipboard_history = true;
+        }
+        (config, dropped)
+    }
+
+    fn read_config(&self) -> (Config, bool) {
         let path = self.dir.join("settings.toml");
         let Ok(bytes) = fs::read(&path) else {
             return (Config::first(Lang::from_locale(&system::locale())), false);
@@ -96,13 +109,65 @@ impl Storage {
         self.replace("usage.toml", text.as_bytes())
     }
 
+    /// Historique du presse-papiers, vide s'il n'existe pas ou vient d'un autre compte.
+    /// Échoue si le fichier ne peut pas être lu pour l'instant : le remplacer par un
+    /// historique vide l'effacerait.
+    pub fn history(&self) -> io::Result<History> {
+        let bytes = match fs::read(self.dir.join(HISTORY)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(History::default()),
+            other => other?,
+        };
+        let plain = protect::unprotect(&bytes).ok();
+        Ok(plain
+            .and_then(|bytes| History::from_bytes(&bytes))
+            .unwrap_or_default())
+    }
+
+    /// Chiffré pour ce compte. Sur un disque sans droits d'accès, rien n'est écrit :
+    /// l'historique ne dure que le temps de l'exécution.
+    pub fn save_history(&self, history: &History) -> io::Result<()> {
+        if !self.private {
+            return Ok(());
+        }
+        let bytes = history.to_bytes().map_err(io::Error::other)?;
+        self.replace(HISTORY, &protect::protect(&bytes)?)
+    }
+
+    /// Une écriture interrompue a pu laisser une copie à côté.
+    pub fn delete_history(&self) -> io::Result<()> {
+        let remove = |path| match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+        let copy = remove(self.temporary(HISTORY));
+        remove(self.dir.join(HISTORY)).and(copy)
+    }
+
+    /// Vrai si le fichier de réglages dit clairement de ne pas garder d'historique. Un
+    /// fichier absent ou abîmé ne dit rien.
+    pub fn refuses_history(&self) -> bool {
+        fs::read_to_string(self.dir.join("settings.toml"))
+            .ok()
+            .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
+            .is_some_and(|t| t.get("clipboard_history") == Some(&false.into()))
+    }
+
+    fn temporary(&self, name: &str) -> PathBuf {
+        self.dir.join(format!("{name}.tmp"))
+    }
+
     /// Écrit à côté puis remplace : une coupure ne laisse jamais un fichier tronqué.
     fn replace(&self, name: &str, content: &[u8]) -> io::Result<()> {
-        let temp = self.dir.join(format!("{name}.tmp"));
-        let mut file = fs::File::create(&temp)?;
-        file.write_all(content)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(temp, self.dir.join(name))
+        let temp = self.temporary(name);
+        let write = || {
+            let mut file = fs::File::create(&temp)?;
+            file.write_all(content)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp, self.dir.join(name))
+        };
+        write().inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
     }
 }
