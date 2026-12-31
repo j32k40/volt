@@ -10,6 +10,8 @@ pour ouvrir des applis, trouver des fichiers et chercher sur le web.
 - **Contenu** des textes, du code, des PDF, docx, pptx et xlsx, dans les dossiers
   que vous choisissez.
 - **Web** : votre moteur, et des raccourcis comme `yt chat` pour YouTube.
+- **Presse-papiers** : ce que vous avez copié, chiffré, si vous activez l'historique.
+- **Raccourcis de texte** : `cdt` devient « Cordialement » dans toutes les applis.
 - **Calculs, unités et commandes** : `12*7,5`, `10 km en miles`, `verrouiller`.
 
 Aucune télémétrie, aucune connexion réseau par l'appli. Interface en français et en
@@ -36,11 +38,21 @@ signale et vous pouvez en choisir un autre.
 | --- | --- |
 | `Entrée` | ouvrir |
 | `Ctrl+Entrée` | afficher dans l'Explorateur |
-| `Ctrl+Maj+C` | copier le chemin |
+| `Ctrl+Maj+C` | copier le chemin, ou le texte de l'historique |
+| `Ctrl+Suppr` | retirer un texte de l'historique |
 | `Ctrl+K` | réglages |
 | `Échap` | fermer |
 
 L'arrêt, le redémarrage et la fermeture de session demandent une confirmation.
+
+### Presse-papiers et raccourcis de texte
+
+Tous deux se règlent par `Ctrl+K` et sont désactivés au départ.
+
+- **Historique** : tapez `pp`, puis un mot du texte cherché. `Entrée` le colle dans
+  l'appli précédente. Ce qui ressemble à un mot de passe n'est pas retenu.
+- **Raccourcis** : une ligne par abréviation, comme `cdt, Cordialement,\nZoé`. Elle est
+  remplacée dès l'espace ou le signe qui la suit.
 
 ### Indexation rapide NTFS
 

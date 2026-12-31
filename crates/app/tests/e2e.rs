@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use volt_core::hotkey::Hotkey;
+use volt_platform_windows::clipboard;
 use volt_platform_windows::testing::{self, VK_DOWN, VK_ESCAPE, VK_RETURN};
 use volt_platform_windows::window::Window;
 
@@ -44,7 +45,9 @@ impl Volt {
         )
         .unwrap();
         let settings = format!(
-            "hotkey = '{HOTKEY}'\ntheme = 'dark'\nlanguage = 'fr'\ncontent_folders = ['{}']",
+            "hotkey = '{HOTKEY}'\ntheme = 'dark'\nlanguage = 'fr'\nclipboard_history = true\n\
+             content_folders = ['{}']\n\
+             [[text_shortcuts]]\nkeyword = 'cdt'\ntext = \"Cordialement,\\nZoé\"",
             docs.display()
         );
         std::fs::write(dir.join("data/settings.toml"), settings).unwrap();
@@ -269,6 +272,8 @@ fn the_real_app_from_end_to_end() {
     });
     close_notepad();
 
+    text_shortcut_then_history(bar, hotkey, &volt.dir);
+
     // Après un défilement, une nouvelle recherche montre de nouveau sa première ligne.
     for n in 10..22 {
         std::fs::write(volt.dir.join(format!("diplodocus-{n}.txt")), "").unwrap();
@@ -308,6 +313,59 @@ fn the_real_app_from_end_to_end() {
     });
     std::thread::sleep(Duration::from_millis(800));
     save(settings, "7-reglages");
+}
+
+/// Dans un vrai Bloc-notes : une abréviation est remplacée, puis un ancien texte copié est
+/// collé depuis la barre.
+fn text_shortcut_then_history(bar: Window, hotkey: Hotkey, dir: &Path) {
+    let note = dir.join("brouillon.txt");
+    std::fs::write(&note, "").unwrap();
+    let mut notepad = Command::new("notepad.exe").arg(&note).spawn().unwrap();
+    let in_front = || {
+        testing::foreground_title()
+            .contains("brouillon")
+            .then_some(())
+    };
+    wait("brouillon ouvert", Duration::from_secs(20), in_front);
+    std::thread::sleep(Duration::from_secs(1));
+    let keys = |keys: &str| {
+        for key in keys.split(' ') {
+            testing::press_hotkey(Hotkey::parse(&format!("Ctrl+{key}")).unwrap()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    };
+    let written = || testing::clipboard_text().replace("\r\n", "\n");
+
+    // « xcdt » ne change pas : l'abréviation n'y est pas un mot entier.
+    testing::press_letters("xcdt cdt ").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    keys("A C");
+    assert_eq!(written(), "xcdt Cordialement,\nZoé ");
+
+    clipboard::copy("Rendez-vous à la gare du Nord".as_bytes()).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    clipboard::copy(b"autre chose").unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    ask(bar, hotkey, "pp");
+    save(bar, "9-presse-papiers");
+    close(bar);
+    wait("retour au brouillon", LIMIT, in_front);
+    // Le texte sélectionné est remplacé par celui qui est collé.
+    ask(bar, hotkey, "pp gare nord");
+    testing::press(VK_RETURN).unwrap();
+    wait("retour au brouillon", LIMIT, in_front);
+    std::thread::sleep(Duration::from_secs(1));
+    clipboard::copy(b"rien").unwrap();
+    keys("A C");
+    assert_eq!(written(), "Rendez-vous à la gare du Nord");
+    close_notepad();
+    let _ = notepad.wait();
+
+    let saved = std::fs::read(dir.join("data/clipboard.bin")).unwrap();
+    assert!(
+        !saved.windows(4).any(|w| w == b"gare"),
+        "historique en clair"
+    );
 }
 
 fn measure_opening(bar: Window, hotkey: Hotkey, when: &str) {

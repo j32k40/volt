@@ -7,7 +7,8 @@ export struct ResultItem {
     tag: string,
     icon: image,
     has-icon: bool,
-    is-file: bool,
+    // Rappel des touches utiles pour cette ligne, vide s'il n'y en a pas.
+    hints: string,
 }
 
 component ResultRow inherits Rectangle {
@@ -84,8 +85,6 @@ export component Bar inherits Window {
     in property <string> placeholder;
     // Message d'état : conflit de raccourci, échec d'ouverture.
     in property <string> notice;
-    // Rappel des touches, montré quand la ligne choisie est un fichier.
-    in property <string> hints;
     in-out property <int> current: 0;
     in-out property <string> query <=> input.text;
 
@@ -94,12 +93,17 @@ export component Bar inherits Window {
     callback clicked(int);
     callback revealed(int);
     callback path-copied(int);
+    callback forgotten(int);
     callback settings-requested;
     callback dismissed;
 
     public function focus-input() {
         input.focus();
         input.select-all();
+    }
+
+    public function cursor-to-end() {
+        input.set-selection-offsets(1000000, 1000000);
     }
 
     // Selon la place disponible à l'écran.
@@ -110,7 +114,7 @@ export component Bar inherits Window {
     no-frame: true;
     always-on-top: true;
     width: 680px;
-    property <bool> show-hints: rows.length > 0 && rows[current].is-file;
+    property <bool> show-hints: rows.length > 0 && rows[current].hints != "";
     height: 56px
         + (show-hints ? 28px : 0px)
         + (notice != "" ? 32px : 0px)
@@ -155,6 +159,7 @@ export component Bar inherits Window {
                     root.path-copied(root.current);
                     return accept;
                 }
+                if (event.text == Key.Delete && event.modifiers.control) { root.forgotten(root.current); return accept; }
                 if ((event.text == "k" || event.text == "K") && event.modifiers.control) { root.settings-requested(); return accept; }
                 if (event.text == Key.Escape) { root.dismissed(); return accept; }
                 return reject;
@@ -234,7 +239,7 @@ export component Bar inherits Window {
             Text {
                 x: Theme.pad;
                 width: parent.width - 2 * Theme.pad;
-                text: root.hints;
+                text: root.rows[root.current].hints;
                 color: Theme.muted;
                 font-size: 11px;
                 vertical-alignment: center;

@@ -2,6 +2,7 @@
 //! uniquement avec la fonction `testing`, jamais dans le produit.
 
 use crate::handle::Handle;
+use crate::input::{chord, event, send};
 use crate::window::Window;
 use crate::{Result, wide};
 use std::os::windows::fs::OpenOptionsExt;
@@ -26,9 +27,8 @@ use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, Ope
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_F1, VK_LWIN, VK_MENU, VK_SHIFT,
-    VK_SPACE,
+    INPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_CONTROL, VK_F1, VK_LWIN, VK_MENU,
+    VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
@@ -37,35 +37,8 @@ use windows::core::{PCWSTR, PWSTR};
 
 pub use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN};
 
-fn event(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                wScan: scan,
-                dwFlags: flags,
-                ..Default::default()
-            },
-        },
-    }
-}
-
-fn send(inputs: &[INPUT]) -> Result<()> {
-    // SAFETY: `inputs` est un tableau valide d'éléments de la taille indiquée.
-    let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
-    if sent as usize == inputs.len() {
-        Ok(())
-    } else {
-        Err(E_FAIL.into())
-    }
-}
-
 pub fn press(vk: VIRTUAL_KEY) -> Result<()> {
-    send(&[
-        event(vk, 0, Default::default()),
-        event(vk, 0, KEYEVENTF_KEYUP),
-    ])
+    send(&chord(&[vk]))
 }
 
 /// Attend que Windows ait composé l'image suivante.
@@ -91,9 +64,16 @@ pub fn press_hotkey(h: Hotkey) -> Result<()> {
         Key::Char(c) => VIRTUAL_KEY(c as u16),
         Key::F(n) => VIRTUAL_KEY(VK_F1.0 + u16::from(n) - 1),
     });
-    let down = keys.iter().map(|k| event(*k, 0, Default::default()));
-    let up = keys.iter().rev().map(|k| event(*k, 0, KEYEVENTF_KEYUP));
-    send(&down.chain(up).collect::<Vec<_>>())
+    send(&chord(&keys))
+}
+
+/// Presse les vraies touches de ces lettres minuscules et espaces.
+pub fn press_letters(text: &str) -> Result<()> {
+    for c in text.to_ascii_uppercase().bytes() {
+        press(VIRTUAL_KEY(u16::from(c)))?;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    Ok(())
 }
 
 /// Saisit du texte Unicode, accents compris.

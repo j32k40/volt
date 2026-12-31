@@ -16,6 +16,10 @@ export struct SettingsTexts {
     engine-help: string,
     shortcuts: string,
     shortcuts-help: string,
+    texts: string,
+    texts-help: string,
+    clipboard: string,
+    clipboard-help: string,
     folders: string,
     folders-help: string,
     add: string,
@@ -44,6 +48,8 @@ export component Settings inherits Window {
     in-out property <bool> fast <=> fast-input.checked;
     in-out property <string> engine <=> engine-input.text;
     in-out property <string> shortcuts <=> shortcuts-input.text;
+    in-out property <string> texts <=> texts-input.text;
+    in-out property <bool> clipboard <=> clipboard-input.checked;
     in property <[string]> folders;
 
     callback add-folder;
@@ -106,6 +112,19 @@ export component Settings inherits Window {
                         wrap: no-wrap;
                         accessible-label: t.shortcuts;
                     }
+                }
+                Field {
+                    label: t.texts;
+                    help: t.texts-help;
+                    texts-input := TextEdit {
+                        height: 110px;
+                        wrap: no-wrap;
+                        accessible-label: t.texts;
+                    }
+                }
+                Field {
+                    help: t.clipboard-help;
+                    clipboard-input := CheckBox { text: t.clipboard; }
                 }
                 Field {
                     label: t.folders;

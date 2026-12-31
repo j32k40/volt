@@ -23,6 +23,12 @@ Seule la dernière version publiée reçoit des corrections.
   ordinaire d'un dossier choisi sera dans l'index. Les clés privées, `.env`, coffres
   de mots de passe et profils de navigateur sont exclus d'après leur nom, leur
   emplacement ou leur en-tête : ce n'est pas une garantie absolue.
+- **L'historique du presse-papiers est désactivé au départ.** Activé, il est chiffré pour
+  votre compte Windows et écarte ce qui ressemble à un secret. Un mot de passe fait d'un mot
+  ordinaire peut lui échapper.
+- **Les raccourcis de texte lisent les touches pressées** dans les autres applis, pour y
+  reconnaître vos abréviations. Rien n'est enregistré, et rien n'est lu si vous n'en avez
+  défini aucun.
 - **Les programmes ne sont pas signés.** Windows peut afficher un avertissement.
   Vérifiez l'empreinte SHA-256 publiée avec chaque version :
 

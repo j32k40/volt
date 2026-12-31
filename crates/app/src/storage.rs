@@ -4,9 +4,12 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use volt_core::config::Config;
+use volt_core::history::History;
 use volt_core::lang::Lang;
 use volt_core::usage::Usage;
-use volt_platform_windows::system;
+use volt_platform_windows::{protect, system};
+
+const HISTORY: &str = "clipboard.bin";
 
 #[derive(Clone)]
 pub struct Storage {
@@ -94,6 +97,32 @@ impl Storage {
     pub fn save_usage(&self, usage: &Usage) -> io::Result<()> {
         let text = toml::to_string(usage).map_err(io::Error::other)?;
         self.replace("usage.toml", text.as_bytes())
+    }
+
+    /// Historique du presse-papiers, vide s'il n'existe pas ou vient d'un autre compte.
+    pub fn history(&self) -> History {
+        fs::read(self.dir.join(HISTORY))
+            .ok()
+            .and_then(|bytes| protect::unprotect(&bytes).ok())
+            .and_then(|bytes| History::from_bytes(&bytes))
+            .unwrap_or_default()
+    }
+
+    /// Chiffré pour ce compte. Sur un disque sans droits d'accès, rien n'est écrit :
+    /// l'historique ne dure que le temps de l'exécution.
+    pub fn save_history(&self, history: &History) -> io::Result<()> {
+        if !self.private {
+            return Ok(());
+        }
+        let bytes = history.to_bytes().map_err(io::Error::other)?;
+        self.replace(HISTORY, &protect::protect(&bytes)?)
+    }
+
+    pub fn delete_history(&self) -> io::Result<()> {
+        match fs::remove_file(self.dir.join(HISTORY)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// Écrit à côté puis remplace : une coupure ne laisse jamais un fichier tronqué.

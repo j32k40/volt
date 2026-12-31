@@ -305,3 +305,41 @@ fn startup_switched_off_in_windows_is_seen() {
     system::set_start_with_windows(false).unwrap();
     assert!(!system::starts_with_windows());
 }
+
+#[test]
+fn protected_data_is_unreadable_and_tamper_evident() {
+    use volt_platform_windows::protect::{protect, unprotect};
+    let text = b"un texte retenu par l'historique";
+    let mut hidden = protect(text).unwrap();
+    assert!(!hidden.windows(8).any(|w| text.windows(8).any(|t| t == w)));
+    assert_eq!(unprotect(&hidden).unwrap(), text);
+    assert_eq!(unprotect(&protect(b"").unwrap()).unwrap(), b"");
+    let middle = hidden.len() / 2;
+    hidden[middle] ^= 1;
+    assert!(unprotect(&hidden).is_err());
+    assert!(unprotect(b"").is_err());
+}
+
+#[test]
+fn copies_marked_as_private_are_never_seen() {
+    use volt_platform_windows::clipboard::{Watcher, copy, copy_marked};
+    let (tx, rx) = std::sync::mpsc::channel();
+    let watcher = Watcher::start(1_000, move |text| drop(tx.send(text))).unwrap();
+    for mark in [
+        "ExcludeClipboardContentFromMonitorProcessing",
+        "Clipboard Viewer Ignore",
+        "CanIncludeInClipboardHistory",
+    ] {
+        copy_marked("tournesol", mark).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    copy("x".repeat(2_000).as_bytes()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    copy("Été\r\nà la mer".as_bytes()).unwrap();
+    let first = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(first, "Été\r\nà la mer");
+    drop(watcher);
+    // Une fois le suivi arrêté, plus rien n'est lu.
+    copy(b"plus tard").unwrap();
+    assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());
+}

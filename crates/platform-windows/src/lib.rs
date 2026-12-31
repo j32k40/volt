@@ -3,21 +3,26 @@
 
 pub mod acl;
 pub mod apps;
+pub mod clipboard;
 pub mod com;
 pub mod dialog;
 pub mod drives;
 mod handle;
 pub mod hotkey;
 pub mod icon;
+pub mod input;
 pub mod instance;
+mod message;
 pub mod ntfs;
 pub mod pipe;
+pub mod protect;
 pub mod sandbox;
 pub mod service;
 pub mod shell;
 pub mod system;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod typing;
 pub mod volumes;
 pub mod window;
 

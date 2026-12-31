@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 use volt::confirm::{self, Answer, Pending};
-use volt::engine::{Action, Item};
+use volt::engine::{Action, BROWSE_QUERY, Item};
 use volt_core::config::{Config, Language, Theme as ThemeChoice};
 use volt_core::hotkey::Hotkey;
 use volt_core::lang::{Lang, Texts};
@@ -37,6 +37,7 @@ enum Key {
     Open,
     Reveal,
     CopyPath,
+    Forget,
 }
 
 struct State {
@@ -151,6 +152,8 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
     let s = state.clone();
     bar.on_path_copied(move |row| s.key(row, Key::CopyPath));
     let s = state.clone();
+    bar.on_forgotten(move |row| s.key(row, Key::Forget));
+    let s = state.clone();
     bar.on_settings_requested(move || s.open_settings());
     // Références faibles : l'icône appartient à `state`, qui ne serait sinon jamais
     // libéré, et elle resterait affichée après la fermeture.
@@ -221,7 +224,6 @@ impl State {
         self.texts.set(texts);
         if let Some(bar) = self.bar.upgrade() {
             bar.set_placeholder(texts.placeholder.into());
-            bar.set_hints(texts.hints.into());
         }
         self.tray.set_open_text(texts.open_bar.into());
         self.tray.set_settings_text(texts.settings.into());
@@ -305,7 +307,7 @@ impl State {
 
     /// Touche pressée sur la ligne choisie. Si l'utilisateur tape plus vite que les
     /// résultats n'arrivent, elle attend ceux de sa dernière frappe.
-    fn key(&self, row: i32, key: Key) {
+    fn key(self: &Rc<Self>, row: i32, key: Key) {
         if self.shown.get() == self.asked.get() {
             self.act(row, key);
         } else {
@@ -313,16 +315,20 @@ impl State {
         }
     }
 
-    fn act(&self, row: i32, key: Key) {
-        let file: fn(Vec<u8>) -> Action = match key {
-            Key::Open => return self.activate(row),
-            Key::Reveal => Action::Reveal,
-            Key::CopyPath => Action::Copy,
+    fn act(self: &Rc<Self>, row: i32, key: Key) {
+        let action = match (key, self.action_at(row)) {
+            (Key::Open, _) => return self.activate(row),
+            (Key::Reveal, Some(Action::Open(path))) => Action::Reveal(path),
+            (Key::CopyPath, Some(Action::Open(path))) => Action::Copy(path),
+            (Key::CopyPath, Some(Action::Paste(text))) => Action::Copy(text.into_bytes()),
+            (Key::Forget, Some(Action::Paste(text))) => {
+                let _ = self.requests.send(Request::Forget(text));
+                return;
+            }
+            _ => return,
         };
-        if let Some(Action::Open(path)) = self.action_at(row) {
-            self.hide();
-            let _ = self.requests.send(Request::Run(file(path)));
-        }
+        self.hide();
+        let _ = self.requests.send(Request::Run(action));
     }
 
     fn action_at(&self, row: i32) -> Option<Action> {
@@ -519,7 +525,7 @@ impl State {
                     tag: i.tag.into(),
                     has_icon: icon.is_some(),
                     icon: icon.map_or_else(slint::Image::default, |i| image(i)),
-                    is_file: matches!(i.action, Action::Open(_)),
+                    hints: i.hints.into(),
                 }
             })
             .collect();
@@ -545,6 +551,15 @@ impl State {
         }
     }
 
+    /// Montre l'historique : la suite de la saisie y cherche.
+    fn browse(&self) {
+        if let Some(bar) = self.bar.upgrade() {
+            bar.set_query(BROWSE_QUERY.into());
+            bar.invoke_cursor_to_end();
+            self.search(BROWSE_QUERY);
+        }
+    }
+
     /// Demande une seconde validation, sur la ligne de cette commande.
     fn ask_to_confirm(&self, pending: Pending) {
         let row = self
@@ -553,21 +568,30 @@ impl State {
             .iter()
             .position(|i| i.action == pending.action);
         if let Some(row) = row {
+            let texts = self.texts.get();
+            let hint = match pending.action {
+                Action::ClearHistory => texts.clear_hint,
+                _ => texts.confirm_hint,
+            };
             self.edit_row(row, |data| {
-                data.subtitle = self.texts.get().confirm_hint.into();
-                data.tag = self.texts.get().confirm.into();
+                data.subtitle = hint.into();
+                data.tag = texts.confirm.into();
             });
             self.pending.replace(Some(pending));
         }
     }
 
-    fn activate(&self, row: i32) {
+    fn activate(self: &Rc<Self>, row: i32) {
         let Some(action) = self.action_at(row) else {
             return;
         };
-        if let Action::System(command) = action
-            && command.needs_confirmation()
-        {
+        match action {
+            Action::Nothing => return,
+            Action::Settings => return self.open_settings(),
+            Action::Browse => return self.browse(),
+            _ => {}
+        }
+        if action.needs_confirmation() {
             let now = Instant::now();
             let answer = confirm::answer(self.pending.borrow().as_ref(), &action, now);
             match answer {

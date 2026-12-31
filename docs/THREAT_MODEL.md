@@ -15,7 +15,7 @@ contraire dans PROGRESS.md.
 
 | Composant | Privilèges | Entrées non fiables |
 | --- | --- | --- |
-| `volt.exe` (interface, index) | utilisateur, jamais élevé | noms de fichiers, réponses du service et de l'extracteur, fichiers de réglages et d'index |
+| `volt.exe` (interface, index) | utilisateur, jamais élevé | noms de fichiers, textes copiés, réponses du service et de l'extracteur, fichiers de réglages et d'index |
 | `volt-extract.exe` | AppContainer sans capacité, job limité | contenu des PDF et fichiers Office |
 | `volt-service.exe` (optionnel) | LocalSystem à privilèges réduits, jeton restreint en écriture | tout message reçu sur le canal nommé, structures NTFS |
 
@@ -162,6 +162,40 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 - `volt.exe` n'ouvre aucune connexion. La recherche web ouvre une adresse
   `https` dans le navigateur par défaut, avec la requête encodée.
 - Seuls les schémas `https` et `http` sont acceptés dans les raccourcis web.
+
+### T10. Historique du presse-papiers (désactivé par défaut)
+
+Risque : retenir un mot de passe, ou exposer ce que l'utilisateur a copié.
+
+- Rien n'est lu tant que l'utilisateur n'a pas activé l'historique. Le désactiver efface
+  le fichier.
+- Rien n'est retenu si l'appli qui copie le demande (marques
+  `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`,
+  `CanIncludeInClipboardHistory`), ou si c'est un gestionnaire de mots de passe connu.
+- Un texte qui ressemble à un secret n'est jamais retenu : mot mélangeant les genres de
+  caractères, jeton d'accès, clé privée, code à usage unique, carte bancaire, « mot de
+  passe : … ». Les règles sont volontairement larges.
+- Limite acceptée : un mot de passe fait d'un mot ordinaire, copié depuis une page web ou un
+  gestionnaire inconnu, ne se distingue pas d'un autre texte. Il se retire par Ctrl+Suppr.
+- Textes seulement : 200 au plus, 30 jours au plus.
+- Fichier chiffré par Windows pour ce compte (DPAPI), dans le dossier réservé à
+  l'utilisateur. Un programme déjà actif sous ce compte peut le déchiffrer, comme il peut
+  lire le presse-papiers lui-même (T3).
+
+### T11. Raccourcis de texte (aucun au départ)
+
+Risque : devenir un enregistreur de frappe, ou écrire au mauvais endroit.
+
+- Sans raccourci défini, Volt ne reçoit aucune touche des autres applis.
+- Sinon, il en reçoit une copie, qu'il ne peut ni retarder ni retenir. Seul le mot en cours
+  est gardé, 32 caractères au plus, en mémoire : jamais enregistré ni affiché.
+- Rien n'est suivi dans les champs de mot de passe de Windows. Ceux des pages web ne sont pas
+  reconnaissables : le mot en cours y est suivi comme ailleurs, puis oublié.
+- Windows ne donne à Volt aucune touche tapée dans une appli élevée, ni sur l'écran de
+  verrouillage.
+- Seuls les textes écrits par l'utilisateur dans ses réglages sont saisis. Un saut de ligne
+  devient Maj+Entrée, pour ne pas envoyer un message à moitié écrit.
+- Ces textes sont dans le fichier de réglages, non chiffrés : l'utilisateur en est prévenu.
 
 ## Hors du modèle
 

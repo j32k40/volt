@@ -64,8 +64,11 @@ impl TextShortcut {
 pub enum Typed {
     Char(char),
     Backspace,
-    /// Tout ce qui déplace le curseur ou change de fenêtre : le mot en cours est oublié.
+    /// Tout ce qui déplace le curseur ou change de fenêtre : un nouveau mot commence.
     Elsewhere,
+    /// Une lettre que Volt ne sait pas lire, comme un accent composé en deux touches : le
+    /// mot en cours ne peut plus être une abréviation.
+    Unknown,
 }
 
 /// Remplacement à faire.
@@ -98,6 +101,7 @@ impl Expander {
     pub fn typed(&mut self, key: Typed) -> Option<Replacement> {
         match key {
             Typed::Elsewhere => self.forget(),
+            Typed::Unknown => self.whole = false,
             Typed::Backspace => {
                 // Effacer au-delà du mot suivi : ce qui précède est inconnu.
                 if self.word.pop().is_none() {
@@ -154,7 +158,8 @@ mod tests {
         }
     }
 
-    /// Ce que contient le champ après cette frappe. `<` efface, `|` clique ailleurs.
+    /// Ce que contient le champ après cette frappe. `<` efface, `|` clique ailleurs, `ê` se
+    /// compose en deux touches.
     fn field(typed: &str) -> String {
         let list = vec![
             shortcut("cdt", "Cordialement,\nZoé"),
@@ -167,11 +172,13 @@ mod tests {
             let key = match c {
                 '<' => Typed::Backspace,
                 '|' => Typed::Elsewhere,
+                'ê' => Typed::Unknown,
                 c => Typed::Char(c),
             };
             match key {
                 Typed::Char(c) => out.push(c),
                 Typed::Backspace => drop(out.pop()),
+                Typed::Unknown => out.push(c),
                 Typed::Elsewhere => {}
             }
             if let Some(r) = expander.typed(key) {
@@ -195,7 +202,9 @@ mod tests {
 
     #[test]
     fn nothing_else_is_touched() {
-        for typed in ["cdts ", "xcdt ", "CDT ", "cdt", "a-cdt ", "l'cdt ", "c+ "] {
+        for typed in [
+            "cdts ", "xcdt ", "CDT ", "cdt", "a-cdt ", "l'cdt ", "c+ ", "êcdt ",
+        ] {
             assert_eq!(field(typed), typed);
         }
         // Mot commencé avant une correction dont le début est inconnu.
