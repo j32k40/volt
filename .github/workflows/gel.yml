@@ -41,6 +41,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MACHINE: ${{ matrix.machine }}
         run: |
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA"
+          Copy-Item packaging/reveil.ps1 $env:PUBLIC
+          $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File $env:PUBLIC\reveil.ps1 -Url $url -Token $env:GH_TOKEN -Machine $env:MACHINE"
+          Register-ScheduledTask -TaskName reveil -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -User SYSTEM -RunLevel Highest | Out-Null
           $beat = Start-Process pwsh '-NoProfile', '-File', 'packaging/battement.ps1' -PassThru -WindowStyle Hidden
           $n = 0
           try {

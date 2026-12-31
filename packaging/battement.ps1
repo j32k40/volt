@@ -1,23 +1,36 @@
-# Essai : envoie l'état de la machine à l'extérieur, pour savoir où elle se fige.
+# Essai : envoie l'état de la machine à l'extérieur, pour savoir où et comment elle se fige.
+# Le parcours testé n'attend jamais ce témoin.
 $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA"
 $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
-$failed = 0
-$note = ''
+$log = [IO.FileStream]::new("$env:PUBLIC\battement.txt", 'Create', 'Write', 'ReadWrite')
+function Keep([string] $text) {
+    # Jusqu'au disque : à relire si la machine redémarre.
+    $bytes = [Text.Encoding]::UTF8.GetBytes("$text`n")
+    $log.Write($bytes, 0, $bytes.Length); $log.Flush($true)
+}
+$failed = 0; $last = ''; $sent = [DateTime]::MinValue
 while ($true) {
+    Start-Sleep -Milliseconds 300
     $step = Get-Content "$env:PUBLIC\etape.txt" -ErrorAction Ignore
-    $free = [int]((Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5).FreePhysicalMemory / 1KB)
-    $text = "$(Get-Date -Format HH:mm:ss) | $step | $free Mo $note"
+    if ($step -and $step -ne $last) { $last = $step; Keep $step }
+    if (((Get-Date) - $sent).TotalSeconds -lt 5) { continue }
+    $sent = Get-Date
+    $text = "$(Get-Date -Format HH:mm:ss) | $last"
     $body = @{ state = 'pending'; context = "machine $env:MACHINE"; description = $text.Substring(0, [Math]::Min(138, $text.Length)) } | ConvertTo-Json
     try {
-        Invoke-RestMethod $url -Method Post -Headers $headers -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 10 | Out-Null
+        Invoke-RestMethod $url -Method Post -Headers $headers -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 5 | Out-Null
+        if ($failed) { Keep "RESEAU REVENU $(Get-Date -Format HH:mm:ss) après $failed échecs" }
         $failed = 0
     } catch {
+        # Un refus de GitHub n'est pas une panne de réseau.
+        if ($_.Exception.Response) { Keep "REFUS $([int]$_.Exception.Response.StatusCode)"; continue }
         $failed++
-        "$text ECHEC ENVOI $failed : $($_.Exception.Message)" | Add-Content "$env:PUBLIC\battement.txt"
-        if ($failed -eq 3) {
-            $note = "| RESEAU PERDU a $(Get-Date -Format HH:mm:ss)"
-            (Get-NetAdapter | Out-String) + (ipconfig /all | Out-String) + (Get-NetFirewallProfile | Out-String) | Add-Content "$env:PUBLIC\battement.txt"
+        Keep "ECHEC RESEAU $failed $(Get-Date -Format HH:mm:ss) $($_.Exception.Message)"
+        # Réseau perdu mais machine vivante : elle redémarre pour pouvoir le dire.
+        if ($failed -eq 15) {
+            Keep "ADAPTATEURS $((Get-NetAdapter | ForEach-Object { "$($_.Name)=$($_.Status)" }) -join ' ')"
+            Keep "TROP LONG : redemarrage volontaire"
+            Restart-Computer -Force
         }
     }
-    Start-Sleep 5
 }
