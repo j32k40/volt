@@ -218,7 +218,7 @@ fn service_lists_only_what_the_client_may_see() {
 
 fn compare_with_a_walk(index: &NameIndex, root: &Path) {
     let mut walk = NameIndex::new();
-    scan::scan(&mut walk, root, 4, &|| true).unwrap();
+    scan::scan(&mut walk, root, 4, &|| ()).unwrap();
     let (mut missing, mut total) = (Vec::new(), 0);
     for hit in walk.search(".dll", usize::MAX, &|| false).unwrap() {
         let path = walk.path(hit.id).unwrap();

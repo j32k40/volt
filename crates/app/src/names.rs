@@ -12,7 +12,7 @@ use volt::engine::FileHit;
 use volt_core::files::Change;
 use volt_core::volume::{Position, Request};
 use volt_index_names::scan::{commit, prepare, refresh, scan};
-use volt_index_names::{NameIndex, volume};
+use volt_index_names::{IndexFull, NameIndex, volume};
 use volt_platform_windows::drives::{self, Event, Watch, Watcher};
 use volt_platform_windows::ntfs::Root;
 use volt_platform_windows::{com::Com, service, shell, system, volumes};
@@ -139,10 +139,14 @@ fn letter(drive: &Path) -> Option<u8> {
         .filter(u8::is_ascii_uppercase)
 }
 
-/// La moitié des cœurs : le reste de l'ordinateur, et l'indexation du contenu, qui est
-/// en priorité basse, doivent pouvoir avancer pendant une lecture.
-fn threads() -> usize {
-    std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4))
+/// Lectures simultanées. Mesuré sur Windows avec un disque froid : au-delà, le profil est
+/// lu à peine plus vite, et le disque entier pas du tout.
+const READERS: usize = 8;
+
+/// Ajoute à l'index tout ce que contient `root`. Le processeur reste d'abord aux autres
+/// fils : la barre doit répondre pendant ce temps.
+fn read(index: &mut NameIndex, root: &Path) -> Result<(), IndexFull> {
+    scan(index, root, READERS, &system::yield_processor)
 }
 
 impl Service {
@@ -302,7 +306,7 @@ impl Service {
     fn start_with_the_profile(&self) {
         if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
             let mut index = NameIndex::new();
-            if scan(&mut index, &profile, threads(), &|| true).is_ok() {
+            if read(&mut index, &profile).is_ok() {
                 self.replace(index);
             }
         }
@@ -351,12 +355,12 @@ impl Service {
         now.replay = Some(Vec::new());
         self.watch_new(&mut now.watchers);
         let drives: Vec<PathBuf> = now.watchers.keys().cloned().collect();
-        let (mut index, positions) = std::thread::scope(|s| {
+        let read = std::thread::scope(|s| {
             let tx = self.tx.clone();
             let reading = s.spawn(move || {
-                let read = read_all(&drives);
-                let _ = tx.send(Message::Done);
-                read
+                // Envoyé même si la lecture plante : l'attente ci-dessous finit toujours.
+                let _done = Finally(|| drop(tx.send(Message::Done)));
+                read_all(&drives)
             });
             loop {
                 match self.rx.recv() {
@@ -364,16 +368,21 @@ impl Service {
                     Ok(message) => self.handle(message, now),
                 }
             }
-            reading.join().unwrap_or_default()
+            reading.join()
         });
-        for change in now.replay.take().unwrap_or_default() {
+        let replay = now.replay.take().unwrap_or_default();
+        now.last = Instant::now();
+        // Lecture interrompue par une erreur interne : l'index actuel reste en service.
+        let Ok((mut index, positions)) = read else {
+            return;
+        };
+        for change in replay {
             // Index plein : ce nom manquera.
             let _ = commit(&mut index, prepare(change));
         }
         index.shrink();
         self.replace(index);
         self.save(&positions);
-        now.last = Instant::now();
     }
 
     /// Ajoute les disques apparus, retire ceux qui ont disparu.
@@ -393,7 +402,7 @@ impl Service {
         for drive in self.watch_new(watchers) {
             // Lu à part : la recherche continue pendant ce temps.
             let mut found = NameIndex::new();
-            if scan(&mut found, &drive, threads(), &|| true).is_err() {
+            if read(&mut found, &drive).is_err() {
                 continue;
             }
             // Retour après une erreur : ce qui était connu est remplacé.
@@ -467,8 +476,17 @@ impl Service {
     }
 }
 
+/// Exécute une action à la destruction.
+struct Finally<F: Fn()>(F);
+
+impl<F: Fn()> Drop for Finally<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
 /// Liste d'un disque par le service NTFS, s'il est installé.
-fn ask_list(index: &mut NameIndex, drive: u8, threads: usize) -> io::Result<Position> {
+fn ask_list(index: &mut NameIndex, drive: u8) -> io::Result<Position> {
     let mut pipe = service::connect()?;
     Request::List { drive }.write(&mut pipe)?;
     let position = volume::list(index, drive, &mut pipe)?;
@@ -483,7 +501,7 @@ fn ask_list(index: &mut NameIndex, drive: u8, threads: usize) -> io::Result<Posi
             let dir = dir.to_string_lossy();
             let dir = dir.strip_prefix(r"\\?\").unwrap_or(&dir);
             if dir.as_bytes().first() == Some(&drive) {
-                scan(index, Path::new(dir), threads, &|| true).map_err(io::Error::other)?;
+                read(index, Path::new(dir)).map_err(io::Error::other)?;
             }
         }
     }
@@ -497,13 +515,13 @@ fn read_all(drives: &[PathBuf]) -> (NameIndex, Positions) {
     let mut positions = Positions::new();
     for drive in drives {
         if let Some(letter) = letter(drive)
-            && let Ok(position) = ask_list(&mut index, letter, threads())
+            && let Ok(position) = ask_list(&mut index, letter)
         {
             positions.insert(letter, position);
             continue;
         }
         // Index plein (plus de 2 milliards de noms) : on garde ce qui tient.
-        if scan(&mut index, drive, threads(), &|| true).is_err() {
+        if read(&mut index, drive).is_err() {
             break;
         }
     }

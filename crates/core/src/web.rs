@@ -118,5 +118,10 @@ mod tests {
             assert!(!is_valid_template(bad), "{bad}");
         }
         assert!(is_valid_template("https://example.com/?q={q}"));
+        // Trouvé par fuzzing : ici, tout ce qui suit « # » n'est plus le site.
+        assert_eq!(
+            build_url("https://example.com#@{q}", "a/@b.fr").as_deref(),
+            Some("https://example.com#@a%2F%40b.fr")
+        );
     }
 }

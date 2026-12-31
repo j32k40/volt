@@ -5,49 +5,53 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 
 ## État
 
-Version en cours : **v1.0, non publiée**. Tout le code du périmètre est écrit ; la CI
-Windows n'est pas encore verte.
+Version en cours : **v1.0, non publiée**. Tout le code est écrit et relu ; reste à
+obtenir une CI Windows entièrement verte.
 
 | Partie | Sous Windows (GitHub Actions) |
 | --- | --- |
-| Compilation, clippy | réussis |
-| `cargo audit`, `cargo deny` | réussis |
+| Compilation, clippy, `cargo audit`, `cargo deny` | réussis |
 | Raccourci global, saisie accentuée, confirmation avant redémarrage | réussis |
 | Applis du menu Démarrer et icônes | réussis (175 applis) |
-| Fichiers par nom, suivi en direct | réussi |
-| Bac à sable (PDF, Office) | corrigé et réussi dans un essai isolé ; à confirmer sur `main` |
-| Contenu des PDF et Office | **échec** avant cette correction ; à revérifier |
-| Service NTFS | liste réussie ; fuite de noms et désinstallation non vérifiées |
-| Installateur et version portable | fichiers créés ; installation non vérifiée |
+| Fichier créé ou renommé, trouvé dans la barre | réussi, en 1 s environ |
+| Texte et docx trouvés par leur contenu | réussi, docx lu dans le bac à sable |
+| Bac à sable : fichiers, réseau, processus, limites | réussi |
+| Service NTFS : liste, journal, aucune fuite de nom, désinstallation | réussi |
+| Disque branché puis retiré | réussi, avec un disque virtuel |
+| Installateur, mise à jour, désinstallation, version portable | réussi |
 
 ## Où reprendre
 
-1. Lire la dernière exécution de `main`. Elle doit confirmer sous Windows les
-   corrections du bac à sable (Windows exige `LOCALAPPDATA` pour un AppContainer ;
-   cause confirmée par un essai isolé), de l'arrêt du service, du mot de passe du
-   compte d'essai et du test `live_changes`.
-2. Tâche `fuzz` : la cible musl de `cargo-fuzz` est remplacée par la cible gnu.
-3. Pour la v1.1 : un début de mot commun à 50 000 mots différents (« mo » dans le
-   corpus du banc, qui en invente autant) prend 85 à 145 ms sous Linux. tantivy
-   parcourt alors chacun de ces mots.
-4. Latence raccourci → barre visible en version optimisée : à lire dans le job
-   `package`. Si le p95 dépasse 50 ms, garder la fenêtre dessinée et masquée.
-5. Ajouter `docs/images/barre.png` (artefact `captures`) et
-   `docs/releases/1.0.0.md`, exigé par `release.yml`.
-6. Relecture par trois agents : constats et état dans [REVIEW.md](REVIEW.md).
-7. Étiquette `v1.0.0`, puis contrôle des fichiers publiés.
+1. Obtenir une CI verte sur `main` : `tests`, `package`, `audit`, `fuzz`.
+2. Ajouter `docs/images/barre.png` (artefact `captures`) et `docs/releases/1.0.0.md`,
+   exigé par `release.yml`.
+3. Étiquette `v1.0.0`, puis contrôle des fichiers publiés.
 
 ## Mesures
 
-| Mesure | Machine | Résultat | Objectif |
-| --- | --- | --- | --- |
-| frappe → résultats, 1 M de noms, p95 | VM Linux, Core Ultra 7 155H | 5,5 à 6,1 ms | < 10 ms |
-| recherche de contenu, 10 000 documents, p95 | idem | 1,3 à 1,5 ms (max 146 ms) | < 100 ms |
-| index de 1 M de noms, mémoire | idem | 72 Mo | < 150 Mo pour l'appli entière |
-| raccourci → barre visible, p95, **version de débogage** | GitHub `windows-latest` | 94,6 à 110,1 ms | < 50 ms en version optimisée |
-| service NTFS, 1 413 311 noms listés | idem, débogage | 35 s | aucun |
+Version optimisée, machines `windows-latest` de GitHub (4 cœurs, 16 Go).
 
-Pas encore mesurés sous Windows : version optimisée, mémoire et processeur au repos.
+| Mesure | Processeur | p50 | p95 | Objectif (p95) |
+| --- | --- | --- | --- | --- |
+| raccourci → barre visible, pendant l'indexation | EPYC 9V74 | 33,5 ms | 49,2 ms | < 50 ms |
+| idem | Xeon 8370C | 34,1 ms | 49,2 ms | < 50 ms |
+| frappe → résultats, 1 M de noms | EPYC 9V74 | 1,8 ms | 6,1 ms | < 10 ms |
+| idem | Xeon 8370C | 2,3 ms | 8,1 ms | < 10 ms |
+| recherche de contenu, 10 000 documents | EPYC 9V74 | 0,26 ms | 0,76 ms | < 100 ms |
+| idem | Xeon 8370C | 0,31 ms | 0,72 ms | < 100 ms |
+
+L'index d'un million de noms occupe 72 Mo. Service NTFS : 1,41 M de noms listés en
+11 à 15 s (version de débogage).
+
+Programme entier au repos, après des recherches, avec 1 503 639 noms (Xeon 8573C) :
+143,6 Mo de mémoire privée, 162,9 Mo résidents en comptant les bibliothèques partagées
+de Windows, 0 ms de processeur en 60 s. Objectif : moins de 150 Mo avec 1 M de noms,
+processeur proche de 0 %.
+
+Première lecture de tous les disques, 1,5 M de noms : 12 s si Windows les a déjà en
+mémoire, 5 à 8 minutes sur le disque froid des machines de GitHub, 11 à 15 s avec le
+service NTFS. Pendant ce temps, Volt trouve déjà le profil de l'utilisateur (lu en 5 s)
+et tout fichier créé depuis.
 
 ## Tests manuels à faire
 
@@ -56,5 +60,8 @@ Attendre la v1.0 publiée. Ce que la CI ne peut pas vérifier :
 - saisie avec un IME (japonais, chinois) ;
 - plusieurs écrans, avec des échelles différentes ;
 - fenêtre de l'UAC à l'activation de l'indexation rapide NTFS ;
+- éjection d'une clé USB pendant que Volt tourne ;
+- barre sur plusieurs bureaux virtuels ;
+- refus de l'UAC pendant la désinstallation : rien ne doit être retiré ;
 - pause de l'indexation du contenu sur batterie ;
 - avertissement SmartScreen : les fichiers ne sont pas signés.

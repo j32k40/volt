@@ -267,12 +267,15 @@ fn the_real_app_from_end_to_end() {
     });
     close_notepad();
 
-    // Au repos, une fois tous les disques lus.
-    wait("index des noms", Duration::from_secs(300), || {
-        volt.dir.join("data/names.idx").exists().then_some(())
-    });
-    std::thread::sleep(Duration::from_secs(5));
-    measure_opening(bar, hotkey, "au repos");
+    // Au repos, une fois tous les disques lus. Mesure sans intérêt en débogage. Le délai
+    // est celui de `measure.ps1` : il dépend du disque de la machine, pas de Volt.
+    if !cfg!(debug_assertions) {
+        wait("index des noms", Duration::from_secs(900), || {
+            volt.dir.join("data/names.idx").exists().then_some(())
+        });
+        std::thread::sleep(Duration::from_secs(5));
+        measure_opening(bar, hotkey, "au repos");
+    }
 
     // Réglages, ouverts au clavier.
     ask(bar, hotkey, "x");

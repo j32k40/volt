@@ -20,7 +20,7 @@ use windows::Win32::System::Shutdown::{
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, OpenProcessToken, SetThreadPriority,
-    THREAD_MODE_BACKGROUND_BEGIN,
+    THREAD_MODE_BACKGROUND_BEGIN, THREAD_PRIORITY_LOWEST,
 };
 use windows::core::PCWSTR;
 
@@ -136,6 +136,12 @@ pub fn on_battery() -> bool {
     let mut status = SYSTEM_POWER_STATUS::default();
     // SAFETY: `status` est valide pendant l'appel.
     unsafe { GetSystemPowerStatus(&mut status) }.is_ok() && status.ACLineStatus == 0
+}
+
+/// Laisse le processeur aux autres fils, sans ralentir les accès au disque.
+pub fn yield_processor() {
+    // SAFETY: agit seulement sur le fil courant. Un échec laisse la priorité normale.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
 }
 
 /// Passe le fil courant en arrière-plan : processeur, disque et mémoire cèdent la

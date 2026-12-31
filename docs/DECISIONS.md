@@ -27,3 +27,5 @@ Choix réversibles, tranchés sans demander, avec leur raison.
 | 21 | Bibliothèque C incluse dans les programmes. | Évite de chercher `VCRUNTIME140.dll` à côté d'eux, et d'exiger son installation. |
 | 22 | Icône générique pour les raccourcis, `.ico` et dossiers. | La leur peut désigner un serveur : l'afficher s'y connecterait. |
 | 23 | Pas de contenu indexé sur un disque sans droits d'accès. | SPEC.md exige un index lisible par l'utilisateur seul. |
+| 24 | Huit lectures de dossiers à la fois, en priorité processeur réduite. | Mesuré sur quatre machines Windows au disque froid, 1,49 M de noms : 407 s avec 2 fils, 405 s avec 8, 471 s avec 16, 317 s avec 32. Le disque limite, pas Volt. Le profil, lu en premier, passe de 15,7 s à 4,8 s avec 8. |
+| 25 | Une réponse complétée moins de 150 ms après son affichage garde la première ligne choisie. | Sinon, Entrée ouvrirait la recherche web alors qu'un document vient de s'afficher au-dessus. |

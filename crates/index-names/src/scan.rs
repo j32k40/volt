@@ -54,14 +54,14 @@ impl Queue {
     }
 }
 
-/// Ajoute à `index` tout ce que contient `root`. `false` si `go_on` a demandé
-/// l'arrêt ; l'index est alors incomplet.
+/// Ajoute à `index` tout ce que contient `root`. Chaque fil de lecture appelle d'abord
+/// `on_start`, par exemple pour baisser sa priorité.
 pub fn scan(
     index: &mut NameIndex,
     root: &Path,
     threads: usize,
-    go_on: &(dyn Fn() -> bool + Sync),
-) -> Result<bool, IndexFull> {
+    on_start: &(dyn Fn() + Sync),
+) -> Result<(), IndexFull> {
     let root_id = insert_path(index, root, true)?;
     let queue = Queue {
         todo: Mutex::default(),
@@ -76,8 +76,9 @@ pub fn scan(
         for _ in 0..threads.max(1) {
             let (tx, queue) = (tx.clone(), &queue);
             s.spawn(move || {
+                on_start();
                 while let Some((dir, id)) = queue.pop() {
-                    let entries = if go_on() { read_dir(&dir) } else { Vec::new() };
+                    let entries = read_dir(&dir);
                     // Le dossier reste « en cours » jusqu'à son insertion.
                     if tx.send((dir, id, entries)).is_err() {
                         queue.done();
@@ -103,8 +104,7 @@ pub fn scan(
             queue.done();
         }
         result
-    })?;
-    Ok(go_on())
+    })
 }
 
 fn read_dir(dir: &Path) -> Vec<Entry> {
@@ -317,7 +317,7 @@ mod tests {
             }
         }
         let mut index = NameIndex::new();
-        assert_eq!(scan(&mut index, tmp.path(), 4, &|| true), Ok(true));
+        assert_eq!(scan(&mut index, tmp.path(), 4, &|| ()), Ok(()));
         (tmp, index)
     }
 
@@ -329,7 +329,7 @@ mod tests {
             (600, 30)
         );
         let before = index.len();
-        scan(&mut index, tmp.path(), 4, &|| true).unwrap();
+        scan(&mut index, tmp.path(), 4, &|| ()).unwrap();
         assert_eq!(index.len(), before);
     }
 
@@ -340,19 +340,10 @@ mod tests {
             fs::create_dir(tmp.path().join(name)).unwrap();
         }
         let mut index = NameIndex::new();
-        scan(&mut index, tmp.path(), 2, &|| true).unwrap();
+        scan(&mut index, tmp.path(), 2, &|| ()).unwrap();
         assert_eq!(
             (count(&index, "rec"), count(&index, "system volume")),
             (1, 0)
-        );
-    }
-
-    #[test]
-    fn stops_on_request() {
-        let (tmp, _) = tree();
-        assert_eq!(
-            scan(&mut NameIndex::new(), tmp.path(), 4, &|| false),
-            Ok(false)
         );
     }
 
@@ -362,7 +353,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(tmp.path(), tmp.path().join("boucle")).unwrap();
         let mut index = NameIndex::new();
-        scan(&mut index, tmp.path(), 2, &|| true).unwrap();
+        scan(&mut index, tmp.path(), 2, &|| ()).unwrap();
         assert_eq!(count(&index, "boucle"), 1);
     }
 
@@ -432,7 +423,7 @@ mod tests {
         assert_eq!(count(&index, "fiche"), 560);
         // Rien n'est gardé en mémoire : ni les deux dossiers, ni leurs 40 fichiers.
         let mut fresh = NameIndex::new();
-        scan(&mut fresh, tmp.path(), 2, &|| true).unwrap();
+        scan(&mut fresh, tmp.path(), 2, &|| ()).unwrap();
         assert_eq!(index.len(), fresh.len());
     }
 

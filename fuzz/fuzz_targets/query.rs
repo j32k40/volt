@@ -22,7 +22,11 @@ fuzz_target!(|data: &str| {
     {
         assert!(url.starts_with("https://") || url.starts_with("http://"));
         // La recherche ne peut pas changer le site ouvert.
-        let host = |u: &str| u.split('/').nth(2).map(str::to_owned);
+        // Pour un navigateur, l'hôte s'arrête au premier de ces caractères.
+        let host = |u: &str| {
+            let rest = u.split_once("://").map(|(_, rest)| rest.to_owned())?;
+            rest.split(['/', '?', '#', '\\']).next().map(str::to_owned)
+        };
         assert_eq!(host(&url), host(template));
         assert!(!url.chars().any(|c| c.is_control() || c == '"'));
     }
