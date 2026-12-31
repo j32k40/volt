@@ -1,19 +1,19 @@
 //! Réponses aux clients, filtrées selon leurs droits.
 
-use std::collections::HashMap;
-use std::ffi::OsString;
+use std::collections::HashSet;
 use std::io;
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
-use volt_core::usn::{REASON_CREATE, REASON_DELETE, REASON_RENAME_NEW, REASON_RENAME_OLD, Record};
-use volt_core::volume::{Moved, Node, Position, Reply, Request, send_batched};
+use volt_core::usn::Record;
+use volt_core::volume::{Node, Position, Reply, Request, send_batched};
 use volt_core::wtf8;
-use volt_platform_windows::ntfs::{Volume, is_listable};
+use volt_platform_windows::ntfs::Volume;
 use volt_platform_windows::pipe::{MAX_CLIENTS, Pipe};
 
 /// Au-delà, relire la liste complète va plus vite.
-const MAX_CHANGES: usize = 100_000;
+const MAX_FOLDERS: usize = 100_000;
+/// Durée maximale d'une connexion, attente de son tour comprise.
+const MAX_CONNECTION: Duration = Duration::from_secs(300);
 /// NTFS réserve les premiers numéros à ses propres fichiers ($MFT, $Extend…).
 const FIRST_USER_RECORD: u64 = 24;
 
@@ -49,8 +49,16 @@ fn work(mut ready: Option<Pipe>) {
     }
 }
 
+/// Un seul disque est lu à la fois : la liste d'un grand disque prend de la place.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static READING: Mutex<()> = Mutex::new(());
+    READING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn answer(pipe: &mut Pipe) -> io::Result<()> {
+    pipe.finish_within(MAX_CONNECTION);
     let request = Request::read(pipe)?;
+    let _turn = one_at_a_time();
     let done = match request {
         Request::List { drive } => list(pipe, drive),
         Request::Changes { drive, since } => changes(pipe, drive, since),
@@ -67,62 +75,111 @@ fn list(pipe: &mut Pipe, drive: u8) -> io::Result<bool> {
     let Ok((volume, position)) = Volume::open(drive) else {
         return Ok(false);
     };
-    let Ok(records) = volume.list() else {
+    let mut listing = Listing::default();
+    let mut fits = true;
+    let read = volume.list(|record| {
+        fits = listing.push(&record);
+        fits
+    });
+    if read.is_err() || !fits {
         return Ok(false);
-    };
-    let nodes = {
+    }
+    listing.sort();
+    Reply::Root(volume.root_id).write(pipe)?;
+    {
         let Ok(_client) = pipe.impersonate() else {
             return Ok(false);
         };
-        visible(records, volume.root_id, &|id| {
-            volume.open_listable(id).is_ok()
-        })
-    };
-    Reply::Root(volume.root_id).write(pipe)?;
-    send_batched(pipe, nodes, |n| n.name.len(), Reply::Nodes)?;
+        let nodes = listing.visible(volume.root_id, |id| volume.is_listable(id));
+        send_batched(pipe, nodes, |n| n.name.len(), Reply::Nodes)?;
+    }
     Reply::End(position).write(pipe)?;
     Ok(true)
 }
 
-/// Descend depuis la racine en ne traversant que les dossiers que le client peut
-/// lister. Un nom situé sous un dossier interdit n'est jamais atteint.
-fn visible(records: Vec<Record>, root: u64, listable: &dyn Fn(u64) -> bool) -> Vec<Node> {
-    let mut children: HashMap<u64, Vec<Record>> = HashMap::new();
-    for r in records {
-        // La racine est son propre parent.
-        if r.id != r.parent {
-            children.entry(r.parent).or_default().push(r);
-        }
-    }
-    let mut out = Vec::new();
-    let mut pending = vec![root];
-    while let Some(dir) = pending.pop() {
-        // Retiré de la table : une boucle de parents ne peut pas se répéter.
-        let Some(inside) = children.remove(&dir) else {
-            continue;
-        };
-        if !listable(dir) {
-            continue;
-        }
-        for r in inside {
-            // Les 48 bits bas sont le numéro, le reste un compteur de réemploi.
-            if r.id & 0xFFFF_FFFF_FFFF < FIRST_USER_RECORD {
-                continue;
-            }
-            if r.dir {
-                pending.push(r.id);
-            }
-            out.push(Node {
-                id: r.id,
-                parent: dir,
-                dir: r.dir,
-                name: wtf8::from_wide(&r.name),
-            });
-        }
-    }
-    out
+/// Contenu d'un disque, dans deux blocs contigus : une allocation par nom coûterait
+/// plusieurs fois plus de mémoire.
+#[derive(Default)]
+struct Listing {
+    names: Vec<u16>,
+    entries: Vec<Entry>,
 }
 
+struct Entry {
+    parent: u64,
+    id: u64,
+    name_at: u32,
+    name_len: u16,
+    dir: bool,
+}
+
+impl Listing {
+    /// `false` si le disque est trop grand pour cette représentation.
+    fn push(&mut self, r: &Record) -> bool {
+        let (Ok(name_at), Ok(name_len)) =
+            (u32::try_from(self.names.len()), u16::try_from(r.name.len()))
+        else {
+            return false;
+        };
+        // La racine est son propre parent. Les 48 bits bas sont le numéro, le reste
+        // un compteur de réemploi.
+        if r.id != r.parent && r.id & 0xFFFF_FFFF_FFFF >= FIRST_USER_RECORD {
+            self.names.extend_from_slice(&r.name);
+            self.entries.push(Entry {
+                parent: r.parent,
+                id: r.id,
+                name_at,
+                name_len,
+                dir: r.dir,
+            });
+        }
+        true
+    }
+
+    /// À appeler une fois tout ajouté : `inside` cherche par dichotomie.
+    fn sort(&mut self) {
+        self.entries.sort_unstable_by_key(|e| e.parent);
+    }
+
+    fn inside(&self, dir: u64) -> &[Entry] {
+        let from = self.entries.partition_point(|e| e.parent < dir);
+        let len = self.entries[from..].partition_point(|e| e.parent == dir);
+        &self.entries[from..from + len]
+    }
+
+    /// Descend depuis la racine en ne traversant que les dossiers que le client peut
+    /// lister. Un nom situé sous un dossier interdit n'est jamais atteint.
+    fn visible(&self, root: u64, listable: impl Fn(u64) -> bool) -> impl Iterator<Item = Node> {
+        let mut pending = vec![root];
+        // Un volume abîmé pourrait contenir une boucle.
+        let mut seen = HashSet::new();
+        let mut entries = [].iter();
+        std::iter::from_fn(move || {
+            loop {
+                let Some(e) = entries.next() else {
+                    let dir = pending.pop()?;
+                    if seen.insert(dir) && listable(dir) {
+                        entries = self.inside(dir).iter();
+                    }
+                    continue;
+                };
+                if e.dir {
+                    pending.push(e.id);
+                }
+                let at = e.name_at as usize;
+                return Some(Node {
+                    id: e.id,
+                    parent: e.parent,
+                    dir: e.dir,
+                    name: wtf8::from_wide(&self.names[at..at + usize::from(e.name_len)]),
+                });
+            }
+        })
+    }
+}
+
+/// Numéros des dossiers dont le contenu a changé, parmi ceux que le client peut
+/// lister. Il les relit lui-même : aucun nom passé n'est transmis.
 fn changes(pipe: &mut Pipe, drive: u8, since: Position) -> io::Result<bool> {
     let Ok((volume, now)) = Volume::open(drive) else {
         return Ok(false);
@@ -130,33 +187,27 @@ fn changes(pipe: &mut Pipe, drive: u8, since: Position) -> io::Result<bool> {
     if since.journal != now.journal || since.next > now.next {
         return Ok(false);
     }
-    let Ok((records, next)) = volume.changes(since) else {
+    let mut folders = HashSet::new();
+    let read = volume.changes(since, |record| {
+        folders.insert(record.parent);
+        folders.len() <= MAX_FOLDERS
+    });
+    let Ok(next) = read else {
         return Ok(false);
     };
-    // Après le renommage d'un dossier, les chemins actuels ne correspondent plus à
-    // ceux du moment : le client redemande alors la liste complète.
-    let renamed = REASON_RENAME_OLD | REASON_RENAME_NEW;
-    if records.len() > MAX_CHANGES || records.iter().any(|r| r.dir && r.reason & renamed != 0) {
+    if folders.len() > MAX_FOLDERS {
         return Ok(false);
     }
-    let moved = {
+    let listable: Vec<u64> = {
         let Ok(_client) = pipe.impersonate() else {
             return Ok(false);
         };
-        let mut folders = Folders {
-            volume: &volume,
-            paths: HashMap::new(),
-            listable: HashMap::new(),
-        };
-        records
-            .iter()
-            .filter_map(|r| folders.change(r))
-            .collect::<Vec<_>>()
+        folders
+            .into_iter()
+            .filter(|id| volume.is_listable(*id))
+            .collect()
     };
-    let size = |m: &Moved| match m {
-        Moved::Added(p) | Moved::Removed(p) => p.len(),
-    };
-    send_batched(pipe, moved, size, Reply::Moved)?;
+    send_batched(pipe, listable, |_| 0, Reply::Folders)?;
     Reply::End(Position {
         journal: now.journal,
         next,
@@ -165,85 +216,45 @@ fn changes(pipe: &mut Pipe, drive: u8, since: Position) -> io::Result<bool> {
     Ok(true)
 }
 
-/// « \\\\?\\ », préfixe des chemins sans limite de longueur.
-const VERBATIM: [u16; 4] = [92, 92, 63, 92];
-
-/// À n'utiliser que sous l'identité du client.
-struct Folders<'a> {
-    volume: &'a Volume,
-    paths: HashMap<u64, Option<PathBuf>>,
-    listable: HashMap<PathBuf, bool>,
-}
-
-impl Folders<'_> {
-    fn change(&mut self, r: &Record) -> Option<Moved> {
-        let volume = self.volume;
-        let parent = self
-            .paths
-            .entry(r.parent)
-            .or_insert_with(|| volume.open_listable(r.parent).ok()?.path().ok())
-            .clone()?;
-        if !self.all_listable(&parent) {
-            return None;
-        }
-        let path = parent.join(OsString::from_wide(&r.name));
-        let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-        let path = wtf8::from_wide(wide.strip_prefix(&VERBATIM).unwrap_or(&wide));
-        // Un même enregistrement peut cumuler création et suppression.
-        if r.reason & (REASON_DELETE | REASON_RENAME_OLD) != 0 {
-            Some(Moved::Removed(path))
-        } else if r.reason & (REASON_CREATE | REASON_RENAME_NEW) != 0 {
-            Some(Moved::Added(path))
-        } else {
-            None
-        }
-    }
-
-    /// Tous les dossiers jusqu'à la racine doivent être visibles, comme pour `list`.
-    fn all_listable(&mut self, dir: &Path) -> bool {
-        dir.ancestors().all(|d| {
-            *self
-                .listable
-                .entry(d.to_owned())
-                .or_insert_with(|| is_listable(d))
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn record(id: u64, parent: u64, dir: bool, name: &str) -> Record {
-        Record {
-            id,
-            parent,
-            reason: 0,
-            dir,
-            name: name.encode_utf16().collect(),
+    fn listing(records: &[(u64, u64, bool, &str)]) -> Listing {
+        let mut out = Listing::default();
+        for (id, parent, dir, name) in records {
+            assert!(out.push(&Record {
+                id: *id,
+                parent: *parent,
+                reason: 0,
+                dir: *dir,
+                name: name.encode_utf16().collect(),
+            }));
         }
+        out.sort();
+        out
     }
 
     #[test]
     fn nothing_leaks_below_a_forbidden_folder() {
-        let records = vec![
-            record(5, 5, true, "."),
-            record(0, 5, false, "$MFT"),
-            record(11, 5, true, "$Extend"),
-            record(30, 11, false, "$Quota"),
-            record(31, 5, true, "Users"),
-            record(32, 31, true, "alice"),
-            record(33, 32, false, "secret.txt"),
-            record(34, 32, true, "public"),
-            record(35, 34, false, "dessous.txt"),
-            record(36, 31, false, "desktop.ini"),
-            record(37, 5, true, "$WinREAgent"),
+        let listing = listing(&[
+            (5, 5, true, "."),
+            (0, 5, false, "$MFT"),
+            (11, 5, true, "$Extend"),
+            (30, 11, false, "$Quota"),
+            (31, 5, true, "Users"),
+            (32, 31, true, "alice"),
+            (33, 32, false, "secret.txt"),
+            (34, 32, true, "public"),
+            (35, 34, false, "dessous.txt"),
+            (36, 31, false, "desktop.ini"),
+            (37, 5, true, "$WinREAgent"),
             // Boucle et orphelin : jamais atteints.
-            record(38, 39, true, "a"),
-            record(39, 38, true, "b"),
-            record(40, 99, false, "c"),
-        ];
-        let nodes = visible(records, 5, &|id| id != 32);
+            (38, 39, true, "a"),
+            (39, 38, true, "b"),
+            (40, 99, false, "c"),
+        ]);
+        let nodes: Vec<_> = listing.visible(5, |id| id != 32).collect();
         let mut names: Vec<_> = nodes
             .iter()
             .map(|n| String::from_utf8_lossy(&n.name))
@@ -251,5 +262,15 @@ mod tests {
         names.sort();
         // Le dossier interdit est lui-même visible, comme dans l'Explorateur.
         assert_eq!(names, ["$WinREAgent", "Users", "alice", "desktop.ini"]);
+        // Chaque parent est envoyé avant son contenu.
+        for (n, node) in nodes.iter().enumerate() {
+            assert!(node.parent == 5 || nodes[..n].iter().any(|p| p.id == node.parent));
+        }
+    }
+
+    #[test]
+    fn a_loop_reachable_from_the_root_ends() {
+        let listing = listing(&[(30, 5, true, "a"), (31, 30, true, "b"), (30, 31, true, "a")]);
+        assert_eq!(listing.visible(5, |_| true).count(), 3);
     }
 }

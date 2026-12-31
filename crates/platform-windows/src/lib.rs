@@ -18,6 +18,7 @@ pub mod shell;
 pub mod system;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod volumes;
 pub mod window;
 
 pub use windows::core::{Error, Result};

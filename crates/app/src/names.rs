@@ -1,40 +1,83 @@
 //! Service des noms de fichiers : index partagé, tenu à jour en continu.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use volt::engine::FileHit;
 use volt_core::files::Change;
 use volt_core::volume::{Position, Request};
-use volt_index_names::scan::{commit, prepare, scan, to_bytes};
+use volt_index_names::scan::{commit, prepare, refresh, scan};
 use volt_index_names::{NameIndex, volume};
 use volt_platform_windows::drives::{self, Event, Watch, Watcher};
-use volt_platform_windows::{com::Com, service, shell, system};
+use volt_platform_windows::ntfs::Root;
+use volt_platform_windows::{com::Com, service, shell, system, volumes};
 
-/// Délai entre deux relectures complètes, même si le disque est très actif.
-const MIN_RESCAN: Duration = Duration::from_secs(60);
+/// Délai entre deux relectures complètes. Il double tant que des changements se
+/// perdent : un disque très actif ne doit pas provoquer des relectures en boucle.
+const MIN_PAUSE: Duration = Duration::from_secs(60);
+const MAX_PAUSE: Duration = Duration::from_secs(8 * 60);
+/// Temps laissé à une éjection.
+const EJECTION: Duration = Duration::from_secs(10);
+/// Temps laissé à un disque qui vient d'apparaître ou de disparaître.
+const SETTLE: Duration = Duration::from_secs(2);
+/// Changements en attente au-delà desquels tout relire coûte moins cher.
+const MAX_WAITING: usize = 100_000;
+/// À l'ouverture de session, Windows peut lancer Volt avant son service.
+const SERVICE_START: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Default)]
-pub struct Names(Arc<RwLock<NameIndex>>);
+#[derive(Clone)]
+pub struct Names {
+    index: Arc<RwLock<NameIndex>>,
+    tx: Sender<Message>,
+}
+
+enum Message {
+    Drive(PathBuf, Event),
+    /// Un disque est apparu ou a disparu.
+    Volumes,
+    /// Tout relire : le service NTFS vient d'être installé.
+    Reread,
+    /// La relecture lancée sur un autre fil est finie.
+    Done,
+}
+
+/// Changements reçus et pas encore appliqués. Au-delà d'une limite, ils sont
+/// remplacés par une seule relecture : la file ne peut pas remplir la mémoire.
+#[derive(Default)]
+struct Waiting {
+    count: AtomicUsize,
+    dropping: AtomicBool,
+}
 
 impl Names {
-    pub fn start(file: PathBuf) -> std::io::Result<Self> {
-        let names = Self::default();
-        let shared = names.clone();
+    /// `file` garde l'index d'un lancement à l'autre.
+    pub fn start(file: Option<PathBuf>) -> std::io::Result<Self> {
+        let (tx, rx) = channel();
+        let names = Self {
+            index: Arc::default(),
+            tx,
+        };
+        let service = Service {
+            index: names.index.clone(),
+            tx: names.tx.clone(),
+            rx,
+            waiting: Arc::default(),
+            file,
+        };
         std::thread::Builder::new()
             .name("volt-names".into())
-            .spawn(move || {
-                Service {
-                    names: shared,
-                    file,
-                }
-                .run()
-            })?;
+            .spawn(move || service.run())?;
         Ok(names)
+    }
+
+    /// Relit tous les disques, par le service NTFS s'il est installé.
+    pub fn reread(&self) {
+        let _ = self.tx.send(Message::Reread);
     }
 
     /// `None` si la recherche a été annulée.
@@ -44,37 +87,46 @@ impl Names {
         limit: usize,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Option<Vec<FileHit>> {
-        let index = self.0.read().unwrap_or_else(|e| e.into_inner());
+        let index = self.index.read().unwrap_or_else(|e| e.into_inner());
         let hits = index.search(query, limit, cancelled)?;
         Some(
             hits.into_iter()
                 .filter_map(|h| {
                     Some(FileHit {
                         path: index.path(h.id)?,
+                        dir: index.is_dir(h.id),
                         score: h.score,
                     })
                 })
                 .collect(),
         )
     }
-
-    fn replace(&self, index: NameIndex) {
-        let old = std::mem::replace(&mut *self.write(), index);
-        // Libéré hors du verrou : cela prend du temps sur un gros index.
-        drop(old);
-    }
-
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, NameIndex> {
-        self.0.write().unwrap_or_else(|e| e.into_inner())
-    }
 }
 
 struct Service {
-    names: Names,
-    file: PathBuf,
+    index: Arc<RwLock<NameIndex>>,
+    tx: Sender<Message>,
+    rx: Receiver<Message>,
+    waiting: Arc<Waiting>,
+    file: Option<PathBuf>,
 }
 
-type Message = (PathBuf, Event);
+type Watchers = HashMap<PathBuf, Watcher>;
+
+/// État du suivi des disques.
+struct Following {
+    watchers: Watchers,
+    /// Heure à laquelle réexaminer la liste des disques.
+    look_again: Option<Instant>,
+    /// Heure de la prochaine relecture complète, si des changements sont perdus.
+    reread: Option<Instant>,
+    /// Fin de la dernière relecture, et délai avant la suivante.
+    last: Instant,
+    pause: Duration,
+    /// Changements reçus pendant une relecture, à appliquer aussi à son résultat.
+    replay: Option<Vec<Change>>,
+}
+
 /// Position du journal de chaque disque lu par le service NTFS.
 type Positions = HashMap<u8, Position>;
 
@@ -87,126 +139,291 @@ fn letter(drive: &Path) -> Option<u8> {
         .filter(u8::is_ascii_uppercase)
 }
 
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| (n.get() - 1).clamp(1, 8))
+}
+
 impl Service {
     fn run(self) {
         // L'index de la dernière fois sert tout de suite, le temps de tout relire.
-        let loaded = fs::read(&self.file)
-            .ok()
+        let file = self.file.as_ref();
+        let loaded = file
+            .and_then(|file| fs::read(file).ok())
             .and_then(|bytes| NameIndex::load(&bytes).ok())
-            .map(|index| self.names.replace(index))
+            .map(|index| self.replace(index))
             .is_some();
-        let (tx, rx) = channel();
+        let tx = self.tx.clone();
+        // En cas d'échec, les disques branchés plus tard attendront le prochain
+        // lancement.
+        let _ = volumes::on_change(move || {
+            let _ = tx.send(Message::Volumes);
+        });
+        let mut now = Following {
+            watchers: Watchers::new(),
+            look_again: None,
+            reread: None,
+            last: Instant::now(),
+            pause: MIN_PAUSE,
+            replay: None,
+        };
         // Surveiller avant de parcourir : aucun changement ne passe entre les deux.
-        let drives = drives::local();
-        let _watchers: Vec<Watcher> = drives.iter().filter_map(|d| watch(d, &tx)).collect();
-        let mut up_to_date = loaded && self.catch_up(&drives).is_ok();
+        self.watch_new(&mut now.watchers);
+        if loaded {
+            wait_for_service();
+        } else {
+            self.start_with_the_profile();
+        }
+        if !loaded || self.catch_up(&now.watchers).is_err() {
+            self.rescan(&mut now);
+        }
         loop {
-            if !up_to_date {
-                self.rescan(&drives);
+            let message = match now.look_again.into_iter().chain(now.reread).min() {
+                // Attente bloquante : aucun réveil quand le disque ne bouge pas.
+                None => self.rx.recv().ok(),
+                Some(at) => {
+                    let left = at.saturating_duration_since(Instant::now());
+                    self.rx.recv_timeout(left).ok()
+                }
+            };
+            if let Some(message) = message {
+                self.handle(message, &mut now);
             }
-            up_to_date = false;
-            let done = Instant::now();
-            if !self.follow(&rx) {
-                return;
+            let due = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
+            if due(now.look_again) {
+                now.look_again = None;
+                self.look_at_drives(&mut now.watchers);
             }
-            // Un disque très actif ne doit pas provoquer des relectures en boucle.
-            std::thread::sleep(MIN_RESCAN.saturating_sub(done.elapsed()));
+            if due(now.reread) {
+                self.rescan(&mut now);
+            }
+        }
+    }
+
+    fn handle(&self, message: Message, now: &mut Following) {
+        match message {
+            Message::Drive(_, Event::Changes(changes)) => {
+                self.waiting
+                    .count
+                    .fetch_sub(changes.len(), Ordering::SeqCst);
+                match &mut now.replay {
+                    Some(replay) if replay.len() + changes.len() <= MAX_WAITING => {
+                        replay.extend(changes.iter().cloned());
+                    }
+                    Some(_) => self.lost_changes(now),
+                    None => {}
+                }
+                self.apply(changes);
+            }
+            Message::Drive(_, Event::Overflow) => {
+                self.waiting.dropping.store(false, Ordering::SeqCst);
+                self.lost_changes(now);
+            }
+            Message::Drive(drive, event @ (Event::Lost | Event::Released)) => {
+                now.watchers.remove(&drive);
+                let wait = match event {
+                    Event::Released => EJECTION,
+                    _ => SETTLE,
+                };
+                now.look_again = Some(Instant::now() + wait);
+            }
+            Message::Volumes => {
+                now.look_again
+                    .get_or_insert_with(|| Instant::now() + SETTLE);
+            }
+            Message::Reread => now.reread = Some(Instant::now()),
+            Message::Done => {}
+        }
+    }
+
+    /// Prévoit une relecture. L'index continue de suivre le disque d'ici là.
+    fn lost_changes(&self, now: &mut Following) {
+        if now.reread.is_none() {
+            now.pause = if now.last.elapsed() < now.pause {
+                (now.pause * 2).min(MAX_PAUSE)
+            } else {
+                MIN_PAUSE
+            };
+            now.reread = Some(now.last + now.pause);
+        }
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, NameIndex> {
+        self.index.write().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn replace(&self, index: NameIndex) {
+        let old = std::mem::replace(&mut *self.write(), index);
+        // Libéré hors du verrou : cela prend du temps sur un gros index.
+        drop(old);
+    }
+
+    /// Surveille les disques qui ne le sont pas encore, et les renvoie.
+    fn watch_new(&self, watchers: &mut Watchers) -> Vec<PathBuf> {
+        let mut new = Vec::new();
+        for drive in drives::local() {
+            if !watchers.contains_key(&drive)
+                && let Some(watcher) = self.watch(&drive)
+            {
+                watchers.insert(drive.clone(), watcher);
+                new.push(drive);
+            }
+        }
+        new
+    }
+
+    fn watch(&self, drive: &Path) -> Option<Watcher> {
+        let (tx, waiting, root) = (self.tx.clone(), self.waiting.clone(), drive.to_owned());
+        drives::watch(drive, Watch::Names, move |event| {
+            let event = match event {
+                Event::Changes(changes) => {
+                    let count = waiting.count.load(Ordering::SeqCst) + changes.len();
+                    if count > MAX_WAITING {
+                        // Une seule demande de relecture, jusqu'à ce qu'elle soit reçue.
+                        if waiting.dropping.swap(true, Ordering::SeqCst) {
+                            return;
+                        }
+                        Event::Overflow
+                    } else {
+                        waiting.count.fetch_add(changes.len(), Ordering::SeqCst);
+                        Event::Changes(changes)
+                    }
+                }
+                other => other,
+            };
+            let _ = tx.send(Message::Drive(root.clone(), event));
+        })
+        .ok()
+    }
+
+    /// Premier lancement : les fichiers de l'utilisateur d'abord, pour qu'ils soient
+    /// trouvés sans attendre la lecture de tous les disques.
+    fn start_with_the_profile(&self) {
+        if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+            let mut index = NameIndex::new();
+            if scan(&mut index, &profile, threads(), &|| true).is_ok() {
+                self.replace(index);
+            }
         }
     }
 
     /// Applique à l'index enregistré ce que le journal NTFS a noté depuis. Échoue
     /// si un seul disque n'a pas pu être rattrapé : tout est alors à relire.
-    fn catch_up(&self, drives: &[PathBuf]) -> io::Result<()> {
+    fn catch_up(&self, watchers: &Watchers) -> io::Result<()> {
         let mut positions = self.load_positions();
-        let letters: Vec<u8> = drives.iter().filter_map(|d| letter(d)).collect();
-        if letters.len() != drives.len()
+        let letters: Vec<u8> = watchers.keys().filter_map(|d| letter(d)).collect();
+        if letters.len() != watchers.len()
             || letters.len() != positions.len()
             || !letters.iter().all(|l| positions.contains_key(l))
         {
             return Err(ErrorKind::NotFound.into());
         }
-        let mut all = Vec::new();
+        let mut folders = Vec::new();
         for (&drive, position) in &mut positions {
             let since = *position;
             let mut pipe = service::connect()?;
             Request::Changes { drive, since }.write(&mut pipe)?;
-            let (changes, now) = volume::changes(&mut pipe)?;
-            all.extend(changes);
+            let (ids, now) = volume::changes(&mut pipe)?;
+            let root = Root::open(drive)?;
+            // Un dossier supprimé depuis ne s'ouvre plus : son parent est aussi dans
+            // la liste, et sa relecture le retirera.
+            folders.extend(ids.into_iter().filter_map(|id| root.folder(id).ok()));
             *position = now;
         }
-        if !all.is_empty() {
-            self.apply(all);
+        if !folders.is_empty() {
+            self.apply(refresh(&self.index, &folders));
             self.save(&positions);
         }
         Ok(())
     }
 
-    fn rescan(&self, drives: &[PathBuf]) {
-        let threads = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4));
-        let mut index = NameIndex::new();
-        let mut positions = Positions::new();
-        for drive in drives {
-            if let Some(letter) = letter(drive)
-                && let Ok(position) = ask_list(&mut index, letter, threads)
-            {
-                positions.insert(letter, position);
-                continue;
-            }
-            // Index plein (plus de 2 milliards de noms) : on garde ce qui tient.
-            if scan(&mut index, drive, threads, &|| true).is_err() {
-                break;
-            }
+    /// Relit tout sur un autre fil, en continuant à suivre les changements.
+    fn rescan(&self, now: &mut Following) {
+        // Les pertes déjà signalées sont couvertes par cette relecture.
+        let start = Instant::now();
+        while start.elapsed() < SETTLE
+            && let Ok(message) = self.rx.try_recv()
+        {
+            self.handle(message, now);
         }
-        index.shrink();
-        self.names.replace(index);
-        self.save(&positions);
-    }
-
-    /// Applique les changements jusqu'à ce qu'une relecture soit nécessaire.
-    /// `false` si plus aucun disque n'est surveillé.
-    fn follow(&self, rx: &Receiver<Message>) -> bool {
-        // Attente bloquante : aucun réveil quand le disque ne bouge pas.
-        while let Ok((drive, event)) = rx.recv() {
-            match event {
-                Event::Changes(changes) => self.apply(changes),
-                Event::Overflow => return true,
-                Event::Lost => {
-                    let mut index = self.names.write();
-                    if let Some(id) = index.find_path(&to_bytes(drive.as_os_str())) {
-                        index.remove(id);
-                    }
+        now.reread = None;
+        now.replay = Some(Vec::new());
+        self.watch_new(&mut now.watchers);
+        let drives: Vec<PathBuf> = now.watchers.keys().cloned().collect();
+        let (mut index, positions) = std::thread::scope(|s| {
+            let tx = self.tx.clone();
+            let reading = s.spawn(move || {
+                let read = read_all(&drives);
+                let _ = tx.send(Message::Done);
+                read
+            });
+            loop {
+                match self.rx.recv() {
+                    Ok(Message::Done) | Err(_) => break,
+                    Ok(message) => self.handle(message, now),
                 }
             }
+            reading.join().unwrap_or_default()
+        });
+        for change in now.replay.take().unwrap_or_default() {
+            // Index plein : ce nom manquera.
+            let _ = commit(&mut index, prepare(change));
         }
-        false
+        index.shrink();
+        self.replace(index);
+        self.save(&positions);
+        now.last = Instant::now();
+    }
+
+    /// Ajoute les disques apparus, retire ceux qui ont disparu.
+    fn look_at_drives(&self, watchers: &mut Watchers) {
+        let present = drives::local();
+        let known = {
+            let index = self.index.read().unwrap_or_else(|e| e.into_inner());
+            index.roots()
+        };
+        for root in known {
+            let drive = PathBuf::from(format!("{}\\", String::from_utf8_lossy(&root)));
+            if !present.contains(&drive) {
+                watchers.remove(&drive);
+                self.apply(vec![Change::Removed(drive)]);
+            }
+        }
+        for drive in self.watch_new(watchers) {
+            // Lu à part : la recherche continue pendant ce temps.
+            let mut found = NameIndex::new();
+            if scan(&mut found, &drive, threads(), &|| true).is_err() {
+                continue;
+            }
+            // Retour après une erreur : ce qui était connu est remplacé.
+            self.apply(vec![Change::Removed(drive)]);
+            let mut copied = Vec::new();
+            // Par lots : une recherche n'attend jamais longtemps le verrou.
+            while let Ok(true) = self.write().copy_from(&found, &mut copied, 5_000) {}
+        }
     }
 
     fn apply(&self, changes: Vec<Change>) {
-        let mut queue = VecDeque::from(changes);
-        while let Some(change) = queue.pop_front() {
+        for change in changes {
             let ready = prepare(change);
             // Verrou pris par changement : une recherche n'attend jamais longtemps.
-            if let Ok(Some(again)) = commit(&mut self.names.write(), ready) {
-                queue.push_front(again);
-            }
+            // Index plein : ce nom manquera.
+            let _ = commit(&mut self.write(), ready);
         }
         let compacted = {
-            let index = self.names.0.read().unwrap_or_else(|e| e.into_inner());
+            let index = self.index.read().unwrap_or_else(|e| e.into_inner());
             index.is_fragmented().then(|| index.compact())
         };
         // Seul ce fil modifie l'index : rien n'a changé depuis la lecture.
         if let Some(index) = compacted {
-            self.names.replace(index);
+            self.replace(index);
         }
-    }
-
-    fn positions_file(&self) -> PathBuf {
-        self.file.with_extension("journal")
     }
 
     /// Une ligne par disque : lettre, journal, position.
     fn load_positions(&self) -> Positions {
-        let text = fs::read_to_string(self.positions_file()).unwrap_or_default();
+        let file = self.file.as_ref().map(|f| f.with_extension("journal"));
+        let text = file.and_then(|f| fs::read_to_string(f).ok());
+        let text = text.unwrap_or_default();
         text.lines()
             .filter_map(|line| {
                 let mut parts = line.split(' ');
@@ -222,23 +439,21 @@ impl Service {
     fn save(&self, positions: &Positions) {
         // D'abord oublier les positions : appliquées à un index plus ancien
         // qu'elles, elles cacheraient des changements.
-        let known = self.positions_file();
+        let Some(file) = &self.file else { return };
+        let known = file.with_extension("journal");
         if let Err(e) = fs::remove_file(&known)
             && e.kind() != ErrorKind::NotFound
         {
             return;
         }
-        let temp = self.file.with_extension("tmp");
-        let index = self.names.0.read().unwrap_or_else(|e| e.into_inner());
+        let temp = file.with_extension("tmp");
+        let index = self.index.read().unwrap_or_else(|e| e.into_inner());
         let written = File::create(&temp).and_then(|f| {
             index.save(BufWriter::new(&f))?;
             f.sync_all()
         });
         drop(index);
-        if written
-            .and_then(|()| fs::rename(&temp, &self.file))
-            .is_err()
-        {
+        if written.and_then(|()| fs::rename(&temp, file)).is_err() {
             let _ = fs::remove_file(&temp);
             return;
         }
@@ -273,46 +488,65 @@ fn ask_list(index: &mut NameIndex, drive: u8, threads: usize) -> io::Result<Posi
     Ok(position)
 }
 
-/// Installe ou retire le service NTFS. L'UAC demande l'accord de l'utilisateur :
-/// un refus de sa part n'est pas une erreur.
-pub fn change_service(program: PathBuf, install: bool) {
-    let work = move || {
-        let done = Com::init().and_then(|_com| service::change(&program, install));
-        if let Err(e) = done
-            && !service::was_cancelled(&e)
+/// Tous les noms de ces disques, et la position du journal de ceux que le service NTFS
+/// a listés.
+fn read_all(drives: &[PathBuf]) -> (NameIndex, Positions) {
+    let mut index = NameIndex::new();
+    let mut positions = Positions::new();
+    for drive in drives {
+        if let Some(letter) = letter(drive)
+            && let Ok(position) = ask_list(&mut index, letter, threads())
         {
-            shell::show_error(&format!("Volt : {}", e.message()));
+            positions.insert(letter, position);
+            continue;
+        }
+        // Index plein (plus de 2 milliards de noms) : on garde ce qui tient.
+        if scan(&mut index, drive, threads(), &|| true).is_err() {
+            break;
+        }
+    }
+    (index, positions)
+}
+
+/// Si le service est installé mais n'a pas encore démarré, lui laisse un peu de temps :
+/// le journal évite alors de relire tous les disques.
+fn wait_for_service() {
+    let start = Instant::now();
+    while service::is_installed()
+        && service::running_pid().is_none()
+        && start.elapsed() < SERVICE_START
+    {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// Installe ou retire le service NTFS, puis appelle `done`. L'UAC demande l'accord de
+/// l'utilisateur : un refus de sa part n'est pas une erreur.
+pub fn change_service(program: PathBuf, install: bool, done: impl FnOnce() + Send + 'static) {
+    // Une seule demande à la fois, même si les réglages sont enregistrés deux fois.
+    static ASKING: AtomicBool = AtomicBool::new(false);
+    if ASKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let work = move || {
+        let changed = Com::init().and_then(|_com| service::change(&program, install));
+        ASKING.store(false, Ordering::SeqCst);
+        match changed {
+            Ok(()) => done(),
+            Err(e) if service::was_cancelled(&e) => {}
+            Err(e) => shell::show_error(&format!("Volt : {}", e.message())),
         }
     };
     if let Err(e) = std::thread::Builder::new()
         .name("volt-uac".into())
         .spawn(work)
     {
+        ASKING.store(false, Ordering::SeqCst);
         shell::show_error(&format!("Volt : {e}"));
     }
 }
 
-fn watch(drive: &Path, tx: &Sender<Message>) -> Option<Watcher> {
-    let (tx, root) = (tx.clone(), drive.to_owned());
-    drives::watch(drive, Watch::Names, move |event| {
-        let _ = tx.send((root.clone(), event));
-    })
-    .ok()
-}
-
-/// Attend qu'il n'arrive plus rien pendant `quiet`. `None` si l'émetteur a disparu.
-pub fn settle<T>(rx: &Receiver<T>, quiet: Duration) -> Option<Vec<T>> {
-    let mut got = vec![rx.recv().ok()?];
-    loop {
-        match rx.recv_timeout(quiet) {
-            Ok(m) => got.push(m),
-            Err(RecvTimeoutError::Timeout) => return Some(got),
-            Err(RecvTimeoutError::Disconnected) => return None,
-        }
-    }
-}
-
-/// Mis en commun avec le service de contenu : fil en arrière-plan.
+/// Lance `run` sur un fil qui cède la place à tout le reste.
 pub fn background(name: &str, run: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name(name.into())

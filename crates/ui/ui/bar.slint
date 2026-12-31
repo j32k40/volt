@@ -91,6 +91,7 @@ export component Bar inherits Window {
 
     callback edited(string);
     callback activated(int);
+    callback clicked(int);
     callback revealed(int);
     callback path-copied(int);
     callback settings-requested;
@@ -210,7 +211,7 @@ export component Bar inherits Window {
                 current: i == root.current;
                 clicked => {
                     root.current = i;
-                    root.activated(i);
+                    root.clicked(i);
                 }
             }
         }

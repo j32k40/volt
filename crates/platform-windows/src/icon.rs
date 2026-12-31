@@ -1,15 +1,25 @@
 //! Icônes des applis et des fichiers, en RGBA.
 
-use crate::Result;
 use crate::shell::ItemId;
-use windows::Win32::Foundation::{E_FAIL, SIZE};
+use crate::{Result, wide};
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use windows::Win32::Foundation::{E_FAIL, E_INVALIDARG, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, HBITMAP,
-    ReleaseDC,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
+    GetObjectW, HBITMAP, ReleaseDC,
 };
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES,
+};
+use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromIDList, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT,
+    IShellItemImageFactory, SHCreateItemFromIDList, SHFILEINFOW, SHGFI_SYSICONINDEX,
+    SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SHGetImageList, SHIL_EXTRALARGE, SIIGBF_ICONONLY,
+    SIIGBF_RESIZETOFIT,
 };
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+use windows::core::PCWSTR;
 
 /// Pixels RGBA prémultipliés, ligne du haut en premier.
 #[derive(Clone, Debug)]
@@ -33,8 +43,75 @@ pub(crate) fn of(item: &ItemId, size: i32) -> Result<Icon> {
     bitmap.pixels(size)
 }
 
-pub fn of_path(path: &[u8], size: i32) -> Result<Icon> {
+/// Icône d'un programme, lue dans son fichier. Seuls les programmes ont droit à la leur :
+/// un raccourci (`.lnk`, `.url`) ou un dossier peut désigner la sienne n'importe où, y
+/// compris sur un serveur, et l'afficher suffirait à s'y connecter. Pour la même raison,
+/// un lien n'est pas suivi.
+pub fn of_program(path: &[u8], size: i32) -> Result<Icon> {
+    let units = volt_core::wtf8::to_wide(path).ok_or(E_INVALIDARG)?;
+    if !std::fs::symlink_metadata(OsString::from_wide(&units))?.is_file() {
+        return Err(E_INVALIDARG.into());
+    }
     of(&ItemId::from_path(path)?, size)
+}
+
+/// Icône commune aux fichiers de cette extension, ou sans extension si elle est vide.
+pub fn of_type(extension: &str) -> Result<Icon> {
+    shared(&format!("x.{extension}"), FILE_ATTRIBUTE_NORMAL)
+}
+
+pub fn of_folder() -> Result<Icon> {
+    shared("x", FILE_ATTRIBUTE_DIRECTORY)
+}
+
+/// Icône que Windows associe à un nom, sans ouvrir aucun fichier : seuls le nom et les
+/// attributs donnés comptent.
+fn shared(name: &str, attributes: FILE_FLAGS_AND_ATTRIBUTES) -> Result<Icon> {
+    let name = wide(name)?;
+    let mut info = SHFILEINFOW::default();
+    // SAFETY: `name` se termine par un zéro ; `info` est transmis avec sa taille.
+    // L'icône reçue appartient à l'appelant et `Loaded` la libère.
+    let icon = unsafe {
+        let found = SHGetFileInfoW(
+            PCWSTR(name.as_ptr()),
+            attributes,
+            Some(&mut info),
+            size_of::<SHFILEINFOW>() as u32,
+            SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES,
+        );
+        if found == 0 {
+            return Err(E_FAIL.into());
+        }
+        let list: IImageList = SHGetImageList(SHIL_EXTRALARGE as i32)?;
+        Loaded(list.GetIcon(info.iIcon, ILD_TRANSPARENT.0)?)
+    };
+    let mut parts = ICONINFO::default();
+    // SAFETY: `parts` est valide ; les deux bitmaps reçus appartiennent à l'appelant et
+    // `Bitmap` les libère.
+    unsafe { GetIconInfo(icon.0, &mut parts)? };
+    let (_mask, color) = (Bitmap(parts.hbmMask), Bitmap(parts.hbmColor));
+    let mut about = windows::Win32::Graphics::Gdi::BITMAP::default();
+    // SAFETY: `about` est transmis avec sa taille.
+    let read = unsafe {
+        GetObjectW(
+            color.0.into(),
+            size_of_val(&about) as i32,
+            Some((&raw mut about).cast()),
+        )
+    };
+    if read == 0 || about.bmWidth != about.bmHeight || !(1..=256).contains(&about.bmWidth) {
+        return Err(E_INVALIDARG.into());
+    }
+    color.pixels(about.bmWidth)
+}
+
+struct Loaded(HICON);
+
+impl Drop for Loaded {
+    fn drop(&mut self) {
+        // SAFETY: cette icône nous appartient et n'est libérée qu'ici.
+        let _ = unsafe { DestroyIcon(self.0) };
+    }
 }
 
 struct Bitmap(HBITMAP);

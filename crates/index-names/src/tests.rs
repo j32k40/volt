@@ -204,3 +204,66 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn one_more_file_does_not_double_the_memory() {
+    let mut index = NameIndex::new();
+    let root = index.insert(None, b"C:", true).unwrap();
+    for n in 0..100_000 {
+        index
+            .insert(Some(root), format!("fichier-{n}.txt").as_bytes(), false)
+            .unwrap();
+    }
+    let mut file = Vec::new();
+    index.save(&mut file).unwrap();
+    let mut index = NameIndex::load(&file).unwrap();
+    let before = index.memory();
+    index.insert(Some(root), b"un-de-plus.txt", false).unwrap();
+    assert!(
+        index.memory() < before * 5 / 4,
+        "{before} puis {} octets",
+        index.memory()
+    );
+}
+
+#[test]
+fn removing_a_tree_leaves_nothing_behind() {
+    let mut index = NameIndex::new();
+    let root = index.insert(None, b"C:", true).unwrap();
+    let a = index.insert(Some(root), b"a", true).unwrap();
+    let b = index.insert(Some(a), b"b", true).unwrap();
+    let kept = index.insert(Some(root), b"reste", true).unwrap();
+    index.insert(Some(b), b"dessous.txt", false).unwrap();
+    // Créé avant son parent actuel : l'ordre des identifiants n'y change rien.
+    let moved = index.insert(Some(kept), b"venu.txt", false).unwrap();
+    index.rename(moved, Some(b), b"venu.txt").unwrap();
+    index.remove_tree(a);
+    assert_eq!(index.len(), 2);
+    assert!(index.path(kept).is_some());
+    // Un dossier vide, ou déjà retiré.
+    index.remove_tree(kept);
+    index.remove_tree(kept);
+    assert_eq!(index.len(), 1);
+}
+
+#[test]
+fn a_new_drive_is_copied_in_batches() {
+    let mut other = NameIndex::new();
+    let d = other.insert(None, b"D:", true).unwrap();
+    let dir = other.insert(Some(d), b"photos", true).unwrap();
+    for n in 0..50 {
+        let name = format!("image{n}.jpg");
+        other.insert(Some(dir), name.as_bytes(), false).unwrap();
+    }
+    let mut index = NameIndex::new();
+    index.insert(None, b"C:", true).unwrap();
+    let mut copied = Vec::new();
+    let mut rounds = 0;
+    while index.copy_from(&other, &mut copied, 10).unwrap() {
+        rounds += 1;
+    }
+    assert_eq!((rounds, index.len()), (5, 53));
+    let path = [&b"D:"[..], b"photos", b"image49.jpg"].join(&SEPARATOR);
+    assert!(index.find_path(&path).is_some());
+    assert_eq!(index.roots(), [b"C:".to_vec(), b"D:".to_vec()]);
+}

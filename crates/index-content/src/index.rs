@@ -12,11 +12,17 @@ use tantivy::schema::{
 use tantivy::tokenizer::{
     AsciiFoldingFilter, LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer,
 };
-use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, TantivyError, Term, doc};
+use tantivy::{
+    Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, TantivyError, Term, doc,
+};
 
 const ANALYZER: &str = "volt";
 /// Un seul fil d'indexation, avec le minimum de mémoire admis par tantivy.
 const WRITER_MEMORY: usize = 16 << 20;
+/// Blocs de documents décompressés gardés par segment.
+const CACHED_BLOCKS: usize = 4;
+/// Un début de mot plus court désigne trop de mots différents.
+const MIN_PREFIX: usize = 3;
 /// Change dès que le schéma ou l'analyse changent : l'index est alors refait.
 const VERSION: &str = "1";
 
@@ -112,7 +118,13 @@ impl ContentIndex {
 
     fn with(index: Index, fields: Fields) -> tantivy::Result<Self> {
         index.tokenizers().register(ANALYZER, analyzer());
-        let reader = index.reader()?;
+        // Relu par `commit` : la surveillance automatique réveillerait le processeur
+        // deux fois par seconde, même sans aucun dossier choisi.
+        let reader = index
+            .reader_builder()
+            .reload_policy(ReloadPolicy::Manual)
+            .doc_store_cache_num_blocks(CACHED_BLOCKS)
+            .try_into()?;
         Ok(Self {
             index,
             reader,
@@ -161,6 +173,24 @@ impl ContentIndex {
         Ok(out)
     }
 
+    /// Vrai si l'index contient ce fichier, ou un fichier de ce dossier.
+    pub fn knows(&self, path: &[u8]) -> bool {
+        let searcher = self.reader.searcher();
+        searcher.segment_readers().iter().any(|segment| {
+            let Ok(index) = segment.inverted_index(self.fields.path) else {
+                return false;
+            };
+            let from = Term::from_field_bytes(self.fields.path, path);
+            let range = index.terms().range().ge(from.serialized_value_bytes());
+            range.into_stream().is_ok_and(|mut terms| {
+                terms.advance()
+                    && terms.key().strip_prefix(path).is_some_and(|rest| {
+                        rest.is_empty() || matches!(rest[0], b'\\' | b'/') || path.ends_with(b"\\")
+                    })
+            })
+        })
+    }
+
     /// Documents contenant tous les mots ; le dernier peut être incomplet.
     pub fn search(&self, query: &str, limit: usize) -> tantivy::Result<Vec<ContentHit>> {
         let words = self.words(query)?;
@@ -177,7 +207,7 @@ impl ContentIndex {
             .collect();
         // Un mot entier compte plus qu'un simple début de mot.
         let exact = TermQuery::new(term(last), IndexRecordOption::WithFreqs);
-        if last.chars().count() >= 2 {
+        if last.chars().count() >= MIN_PREFIX {
             let prefix = FuzzyTermQuery::new_prefix(term(last), 0, true);
             parts.push(Box::new(BooleanQuery::union(vec![
                 Box::new(exact),

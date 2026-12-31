@@ -24,10 +24,26 @@ use volt_ui::{Bar, ResultItem, Settings, Theme, Tray};
 const BAR_WIDTH: f32 = 680.0;
 pub const INSTANCE: &str = "Volt.Instance";
 
+/// Ce qu'une touche fait de la ligne choisie.
+#[derive(Clone, Copy)]
+enum Key {
+    Open,
+    Reveal,
+    CopyPath,
+}
+
 struct State {
     bar: slint::Weak<Bar>,
+    /// La fenêtre existe en permanence, dessinée mais masquée quand la barre est
+    /// fermée : l'ouvrir ne demande alors aucun dessin.
+    open: Cell<bool>,
     rows: Rc<VecModel<ResultItem>>,
     items: RefCell<Vec<Item>>,
+    /// Recherche à laquelle répondent les lignes affichées, et dernière demandée.
+    shown: Cell<u64>,
+    asked: Cell<u64>,
+    /// Touche pressée avant l'arrivée des résultats qu'elle vise.
+    early: Cell<Option<Key>>,
     /// Commande en attente d'une seconde validation.
     pending: RefCell<Option<Action>>,
     requests: Sender<Request>,
@@ -89,8 +105,12 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
     let hotkey = Hotkey::parse(&config.hotkey).unwrap_or_default();
     let state = Rc::new(State {
         bar: bar.as_weak(),
+        open: Cell::new(false),
         rows,
         items: RefCell::default(),
+        shown: Cell::new(0),
+        asked: Cell::new(0),
+        early: Cell::new(None),
         pending: RefCell::default(),
         requests,
         latest,
@@ -107,20 +127,33 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
     let s = state.clone();
     bar.on_edited(move |text| s.search(&text));
     let s = state.clone();
-    bar.on_activated(move |row| s.activate(row));
+    bar.on_activated(move |row| s.key(row, Key::Open));
+    // Un clic vise la ligne que l'utilisateur voit.
+    let s = state.clone();
+    bar.on_clicked(move |row| s.act(row, Key::Open));
     let s = state.clone();
     bar.on_dismissed(move || s.hide());
 
     let s = state.clone();
-    bar.on_revealed(move |row| s.with_file(row, Action::Reveal));
+    bar.on_revealed(move |row| s.key(row, Key::Reveal));
     let s = state.clone();
-    bar.on_path_copied(move |row| s.with_file(row, Action::Copy));
+    bar.on_path_copied(move |row| s.key(row, Key::CopyPath));
     let s = state.clone();
     bar.on_settings_requested(move || s.open_settings());
-    let s = state.clone();
-    state.tray.on_open(move || s.show());
-    let s = state.clone();
-    state.tray.on_settings(move || s.open_settings());
+    // Références faibles : l'icône appartient à `state`, qui ne serait sinon jamais
+    // libéré, et elle resterait affichée après la fermeture.
+    let s = Rc::downgrade(&state);
+    state.tray.on_open(move || {
+        if let Some(s) = s.upgrade() {
+            s.show();
+        }
+    });
+    let s = Rc::downgrade(&state);
+    state.tray.on_settings(move || {
+        if let Some(s) = s.upgrade() {
+            s.open_settings();
+        }
+    });
     state.tray.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
@@ -136,15 +169,15 @@ pub fn run(show: bool) -> Result<(), Box<dyn Error>> {
         },
     )?;
     let registered = state.register(hotkey);
-    if show || registered.is_err() {
-        on_ui(move |s| {
+    on_ui(move |s| {
+        s.prepare();
+        if show {
             s.show();
-            // Sans raccourci, la barre s'ouvre pour que le message soit vu.
-            if let Err(why) = registered {
-                s.notice(&why);
-            }
-        });
-    }
+        }
+        if let Err(why) = registered {
+            s.notice(&why);
+        }
+    });
     slint::run_event_loop_until_quit()?;
     // Rompt les références croisées, pour que chaque ressource soit rendue.
     STATE.take();
@@ -212,7 +245,11 @@ impl State {
             self.texts.get(),
             move |config, want| {
                 if want != fast {
-                    crate::names::change_service(service.clone(), want);
+                    crate::names::change_service(service.clone(), want, || {
+                        on_ui(|s| {
+                            let _ = s.requests.send(Request::Reread);
+                        })
+                    });
                 }
                 state.upgrade().map_or(Ok(()), |s| s.configure(config))
             },
@@ -240,11 +277,25 @@ impl State {
         Ok(())
     }
 
-    /// Lance `action` sur le fichier de cette ligne, si c'en est un.
-    fn with_file(&self, row: i32, action: fn(Vec<u8>) -> Action) {
+    /// Touche pressée sur la ligne choisie. Si l'utilisateur tape plus vite que les
+    /// résultats n'arrivent, elle attend ceux de sa dernière frappe.
+    fn key(&self, row: i32, key: Key) {
+        if self.shown.get() == self.asked.get() {
+            self.act(row, key);
+        } else {
+            self.early.set(Some(key));
+        }
+    }
+
+    fn act(&self, row: i32, key: Key) {
+        let file: fn(Vec<u8>) -> Action = match key {
+            Key::Open => return self.activate(row),
+            Key::Reveal => Action::Reveal,
+            Key::CopyPath => Action::Copy,
+        };
         if let Some(Action::Open(path)) = self.action_at(row) {
             self.hide();
-            let _ = self.requests.send(Request::Run(action(path)));
+            let _ = self.requests.send(Request::Run(file(path)));
         }
     }
 
@@ -255,34 +306,52 @@ impl State {
 
     fn toggle(self: &Rc<Self>) {
         let focused = self.bar.upgrade().is_some_and(|bar| {
-            native(bar.window()).is_some_and(|w| w.is_visible() && w.has_focus())
+            self.open.get() && native(bar.window()).is_some_and(Window::has_focus)
         });
         if focused { self.hide() } else { self.show() }
     }
 
-    fn show(self: &Rc<Self>) {
+    /// Crée la fenêtre et la dessine, hors de l'écran puis masquée.
+    fn prepare(&self) {
         let Some(bar) = self.bar.upgrade() else {
             return;
         };
+        self.set_theme(&bar);
+        bar.window()
+            .set_position(slint::PhysicalPosition::new(-32_000, -32_000));
+        if let Err(e) = bar.show() {
+            return volt_platform_windows::shell::show_error(&format!("Volt : {e}"));
+        }
+        if let Some(window) = native(bar.window()) {
+            let _ = window.style_as_bar();
+            window.conceal();
+            window.redraw_concealed();
+        }
+    }
+
+    fn set_theme(&self, bar: &Bar) {
         let dark = match self.config.borrow().theme {
             ThemeChoice::Dark => true,
             ThemeChoice::Light => false,
             ThemeChoice::System => system::prefers_dark(),
         };
         bar.global::<Theme>().set_dark(dark);
-        bar.set_notice("".into());
+    }
+
+    fn show(self: &Rc<Self>) {
+        let Some(bar) = self.bar.upgrade() else {
+            return;
+        };
+        self.set_theme(&bar);
         if let Ok(s) = screen_at_cursor() {
             let x = s.x + (s.width - (BAR_WIDTH * s.scale) as i32) / 2;
             let y = s.y + s.height / 5;
             bar.window()
                 .set_position(slint::PhysicalPosition::new(x, y));
         }
-        if let Err(e) = bar.show() {
-            return volt_platform_windows::shell::show_error(&format!("Volt : {e}"));
-        }
+        self.open.set(true);
         if let Some(window) = native(bar.window()) {
-            let _ = window.style_as_bar();
-            window.focus();
+            window.reveal();
         }
         bar.invoke_focus_input();
         let _ = self.requests.send(Request::Opened);
@@ -312,30 +381,48 @@ impl State {
     }
 
     fn hide(&self) {
+        if !self.open.replace(false) {
+            return;
+        }
         self.blur.stop();
-        self.latest.next();
-        self.pending.take();
-        if let Some(bar) = self.bar.upgrade() {
-            bar.set_query("".into());
-            self.set_items(&bar, Vec::new(), &[], false);
-            let _ = bar.hide();
+        let n = self.latest.next();
+        self.asked.set(n);
+        self.shown.set(n);
+        self.early.take();
+        let Some(bar) = self.bar.upgrade() else {
+            return;
+        };
+        let window = native(bar.window());
+        if let Some(window) = window {
+            window.conceal();
+        }
+        bar.set_query("".into());
+        bar.set_notice("".into());
+        self.set_items(&bar, Vec::new(), &[], false);
+        if let Some(window) = window {
+            window.redraw_concealed();
         }
     }
 
-    fn notice(&self, text: &str) {
+    /// Montre un message, en ouvrant la barre s'il le faut pour qu'il soit vu.
+    fn notice(self: &Rc<Self>, text: &str) {
+        if !self.open.get() {
+            self.show();
+        }
         if let Some(bar) = self.bar.upgrade() {
             bar.set_notice(text.into());
         }
     }
 
     fn search(&self, text: &str) {
+        let n = self.latest.next();
+        self.asked.set(n);
+        self.early.take();
         self.pending.take();
-        let _ = self
-            .requests
-            .send(Request::Search(self.latest.next(), text.into()));
+        let _ = self.requests.send(Request::Search(n, text.into()));
     }
 
-    fn receive(&self, reply: Reply) {
+    fn receive(self: &Rc<Self>, reply: Reply) {
         let Some(bar) = self.bar.upgrade() else {
             return;
         };
@@ -347,12 +434,25 @@ impl State {
                 refined,
             } if self.latest.is(n) => {
                 self.set_items(&bar, items, &icons, refined);
+                self.shown.set(n);
+                if let Some(key) = self.early.take() {
+                    self.act(0, key);
+                }
             }
-            Reply::Icon(n, row, icon) if self.latest.is(n) => {
-                if let Some(mut data) = self.rows.row_data(row) {
-                    data.icon = image(&icon);
-                    data.has_icon = true;
-                    self.rows.set_row_data(row, data);
+            Reply::Icon(n, key, icon) if self.latest.is(n) => {
+                let rows: Vec<usize> = {
+                    let items = self.items.borrow();
+                    let same = items
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, i)| i.icon.as_ref() == Some(&key));
+                    same.map(|(row, _)| row).collect()
+                };
+                for row in rows {
+                    self.edit_row(row, |data| {
+                        data.icon = image(&icon);
+                        data.has_icon = true;
+                    });
                 }
             }
             Reply::Failed(why) => self.notice(&format!("{} {why}", self.texts.get().failed)),
@@ -360,7 +460,15 @@ impl State {
         }
     }
 
-    /// `refined` complète la même recherche : la ligne choisie est conservée.
+    fn edit_row(&self, row: usize, edit: impl FnOnce(&mut ResultItem)) {
+        if let Some(mut data) = self.rows.row_data(row) {
+            edit(&mut data);
+            self.rows.set_row_data(row, data);
+        }
+    }
+
+    /// `refined` complète la même recherche : la ligne choisie le reste, même si sa
+    /// position change, ainsi que la demande de confirmation.
     fn set_items(&self, bar: &Bar, items: Vec<Item>, icons: &[Option<Arc<Icon>>], refined: bool) {
         let rows: Vec<ResultItem> = items
             .iter()
@@ -377,13 +485,34 @@ impl State {
                 }
             })
             .collect();
-        if !refined {
-            bar.set_current(0);
-            // Une commande en attente de confirmation ne survit pas à une autre liste.
-            self.pending.take();
-        }
+        let same = |item: &Item| {
+            let chosen = usize::try_from(bar.get_current()).ok()?;
+            let old = self.items.borrow();
+            let old = old.get(chosen)?;
+            Some(old.action == item.action && old.tag == item.tag)
+        };
+        let current = refined
+            .then(|| items.iter().position(|i| same(i) == Some(true)))
+            .flatten();
         self.rows.set_vec(rows);
         self.items.replace(items);
+        bar.set_current(current.unwrap_or(0) as i32);
+        let pending = self.pending.take().filter(|_| refined);
+        if let Some(action) = pending {
+            self.ask_to_confirm(action);
+        }
+    }
+
+    /// Demande une seconde validation, sur la ligne de cette commande.
+    fn ask_to_confirm(&self, action: Action) {
+        let row = self.items.borrow().iter().position(|i| i.action == action);
+        if let Some(row) = row {
+            self.edit_row(row, |data| {
+                data.subtitle = self.texts.get().confirm_hint.into();
+                data.tag = self.texts.get().confirm.into();
+            });
+            self.pending.replace(Some(action));
+        }
     }
 
     fn activate(&self, row: i32) {
@@ -394,13 +523,7 @@ impl State {
             && command.needs_confirmation()
             && self.pending.borrow().as_ref() != Some(&action)
         {
-            self.pending.replace(Some(action));
-            if let Some(mut data) = self.rows.row_data(row as usize) {
-                data.subtitle = self.texts.get().confirm_hint.into();
-                data.tag = self.texts.get().confirm.into();
-                self.rows.set_row_data(row as usize, data);
-            }
-            return;
+            return self.ask_to_confirm(action);
         }
         // Fermer d'abord : l'appli lancée peut ainsi prendre le focus.
         self.hide();

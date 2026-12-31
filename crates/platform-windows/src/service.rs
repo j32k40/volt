@@ -3,7 +3,9 @@
 use crate::handle::Handle;
 use crate::pipe::Pipe;
 use crate::{Error, Result, wide, wide_units};
+use std::fs::{File, OpenOptions};
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
@@ -11,17 +13,18 @@ use windows::Win32::Foundation::{
     E_FAIL, ERROR_CALL_NOT_IMPLEMENTED, ERROR_CANCELLED, ERROR_SERVICE_DOES_NOT_EXIST,
     ERROR_SERVICE_EXISTS, ERROR_SERVICE_NOT_ACTIVE, NO_ERROR,
 };
+use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows::Win32::System::Services::{
-    ChangeServiceConfig2W, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
-    OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, RegisterServiceCtrlHandlerExW, SC_HANDLE,
-    SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_ACCEPT_STOP,
-    SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
+    ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
+    CreateServiceW, DeleteService, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
+    RegisterServiceCtrlHandlerExW, SC_HANDLE, SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE,
+    SC_STATUS_PROCESS_INFO, SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START,
     SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO, SERVICE_CONFIG_SERVICE_SID_INFO,
-    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_STOP, SERVICE_DELAYED_AUTO_START_INFO,
-    SERVICE_ERROR_NORMAL, SERVICE_QUERY_STATUS, SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING,
-    SERVICE_SID_INFO, SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS,
-    SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS, SetServiceStatus,
-    StartServiceCtrlDispatcherW, StartServiceW,
+    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_STOP, SERVICE_DISABLED, SERVICE_ERROR_NORMAL,
+    SERVICE_QUERY_STATUS, SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING, SERVICE_SID_INFO,
+    SERVICE_STATUS, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS, SERVICE_STOPPED,
+    SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS, SetServiceStatus, StartServiceCtrlDispatcherW,
+    StartServiceW,
 };
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
@@ -89,7 +92,9 @@ pub fn is_installed() -> bool {
 
 /// Se connecte au service, après avoir vérifié que c'est bien lui.
 pub fn connect() -> Result<Pipe> {
-    Pipe::connect(NAME, |pid| running_pid() == Some(pid))
+    // Sans service en marche, un tube de ce nom ne peut être qu'un imposteur.
+    let service = running_pid().ok_or(ERROR_SERVICE_NOT_ACTIVE)?;
+    Pipe::connect(NAME, |pid| pid == service && running_pid() == Some(service))
 }
 
 /// Installe ou retire le service avec l'accord de l'utilisateur, demandé par l'UAC.
@@ -143,12 +148,21 @@ fn target() -> Result<PathBuf> {
 pub fn install() -> Result<()> {
     let target = target()?;
     let current = std::env::current_exe().map_err(Error::from)?;
+    // Ouvert avant tout, sans partage en écriture : le fichier copié est bien celui que
+    // l'utilisateur vient d'autoriser, même si son dossier est modifiable.
+    let mut source = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ.0)
+        .open(&current)
+        .map_err(Error::from)?;
     stop()?;
     if current != target {
         // `Program Files` donne au nouveau dossier des droits réservés aux
         // administrateurs.
         std::fs::create_dir_all(target.parent().unwrap_or(&target)).map_err(Error::from)?;
-        std::fs::copy(&current, &target).map_err(Error::from)?;
+        let mut copy = File::create(&target).map_err(Error::from)?;
+        std::io::copy(&mut source, &mut copy).map_err(Error::from)?;
+        copy.sync_all().map_err(Error::from)?;
     }
     let (name, display) = (wide(NAME)?, wide(DISPLAY)?);
     // Entre guillemets : un chemin avec espaces resterait sinon ambigu.
@@ -157,8 +171,9 @@ pub fn install() -> Result<()> {
     command.push(u16::from(b'"'));
     let command = wide_units(command)?;
     let manager = manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
-    // SAFETY: chaînes terminées par un zéro, vivantes pendant l'appel. Sans compte
-    // indiqué, le service tourne sous LocalSystem, seul à pouvoir lire un volume.
+    // Désactivé jusqu'à ce que toutes ses restrictions soient en place : une
+    // installation interrompue ne laisse pas de service trop puissant.
+    // SAFETY: chaînes terminées par un zéro, vivantes pendant l'appel.
     let created = unsafe {
         CreateServiceW(
             manager.0,
@@ -166,7 +181,7 @@ pub fn install() -> Result<()> {
             PCWSTR(display.as_ptr()),
             SERVICE_ALL_ACCESS,
             SERVICE_WIN32_OWN_PROCESS,
-            SERVICE_AUTO_START,
+            SERVICE_DISABLED,
             SERVICE_ERROR_NORMAL,
             PCWSTR(command.as_ptr()),
             None,
@@ -176,10 +191,22 @@ pub fn install() -> Result<()> {
             None,
         )
     };
-    let service = match created {
-        Err(e) if e.code() == ERROR_SERVICE_EXISTS.to_hresult() => open(SERVICE_ALL_ACCESS)?,
-        other => Sc(other?),
+    let (service, is_new) = match created {
+        Err(e) if e.code() == ERROR_SERVICE_EXISTS.to_hresult() => {
+            (open(SERVICE_ALL_ACCESS)?, false)
+        }
+        other => (Sc(other?), true),
     };
+    let done = restrict_and_start(&service, &command);
+    if done.is_err() && is_new {
+        // SAFETY: `service` est ouvert avec le droit de suppression.
+        let _ = unsafe { DeleteService(service.0) };
+    }
+    done
+}
+
+/// `command` est la ligne de commande du service, terminée par un zéro.
+fn restrict_and_start(service: &Sc, command: &[u16]) -> Result<()> {
     let mut privileges: Vec<u16> = Vec::new();
     for p in PRIVILEGES {
         privileges.extend(wide(p)?);
@@ -188,16 +215,16 @@ pub fn install() -> Result<()> {
     let required = SERVICE_REQUIRED_PRIVILEGES_INFOW {
         pmszRequiredPrivileges: PWSTR(privileges.as_mut_ptr()),
     };
-    let delayed = SERVICE_DELAYED_AUTO_START_INFO {
-        fDelayedAutostart: true.into(),
-    };
     // Jeton restreint en écriture : même détourné, le service ne peut presque rien
     // modifier sur la machine.
     let sid = SERVICE_SID_INFO {
         dwServiceSidType: SERVICE_SID_TYPE_RESTRICTED,
     };
+    // Seul ce compte peut lire un volume.
+    let account = wide("LocalSystem")?;
     // SAFETY: chaque structure correspond à la classe indiquée ; la liste de
-    // privilèges se termine par deux zéros et vit pendant l'appel.
+    // privilèges se termine par deux zéros, les chaînes par un, et toutes vivent
+    // pendant les appels.
     unsafe {
         ChangeServiceConfig2W(
             service.0,
@@ -209,10 +236,20 @@ pub fn install() -> Result<()> {
             SERVICE_CONFIG_SERVICE_SID_INFO,
             Some((&raw const sid).cast()),
         )?;
-        ChangeServiceConfig2W(
+        // En dernier. Un service déjà présent retrouve aussi son programme et son
+        // compte.
+        ChangeServiceConfigW(
             service.0,
-            SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
-            Some((&raw const delayed).cast()),
+            SERVICE_WIN32_OWN_PROCESS,
+            SERVICE_AUTO_START,
+            SERVICE_ERROR_NORMAL,
+            PCWSTR(command.as_ptr()),
+            None,
+            None,
+            None,
+            PCWSTR(account.as_ptr()),
+            None,
+            None,
         )?;
         StartServiceW(service.0, None)
     }

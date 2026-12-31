@@ -1,0 +1,4 @@
+[target.x86_64-pc-windows-msvc]
+# Bibliothèque C incluse : aucune DLL n'est cherchée à côté du programme, où
+# n'importe qui pouvant écrire dans son dossier en placerait une.
+rustflags = ["-C", "target-feature=+crt-static"]

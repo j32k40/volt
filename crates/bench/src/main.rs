@@ -2,8 +2,7 @@
 //!
 //! `volt-bench names [nombre]` ou `volt-bench content [nombre]`
 //!
-//! Pour mesurer Volt lui-même : `files <dossier> <nombre>` crée des fichiers vides,
-//! `count <names.idx>` donne le nombre de noms d'un index enregistré.
+//! `count <names.idx>` donne le nombre de noms d'un index enregistré par Volt.
 #![forbid(unsafe_code)]
 
 mod data;
@@ -25,18 +24,13 @@ fn main() {
             let count = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(10_000);
             content(count);
         }
-        Some("files") if args.len() == 3 => {
-            files(Path::new(&args[1]), args[2].parse().expect("un nombre"));
-        }
         Some("count") if args.len() == 2 => {
             let bytes = std::fs::read(&args[1]).expect("index lisible");
             let index = volt_index_names::NameIndex::load(&bytes).expect("index valide");
             println!("{}", index.len());
         }
         _ => {
-            eprintln!(
-                "usage : volt-bench names|content [nombre], files <dossier> <nombre>, count <index>"
-            );
+            eprintln!("usage : volt-bench names|content [nombre], count <index>");
             std::process::exit(2);
         }
     }
@@ -74,11 +68,18 @@ fn names(count: usize) {
     let mut file = Vec::new();
     index.save(&mut file).expect("écriture en mémoire");
     let start = Instant::now();
-    let index = volt_index_names::NameIndex::load(&file).expect("index relu");
+    let mut index = volt_index_names::NameIndex::load(&file).expect("index relu");
     println!(
         "fichier de {:.1} Mo, relu en {:.0} ms, index de {:.1} Mo",
         file.len() as f64 / 1e6,
         start.elapsed().as_secs_f64() * 1e3,
+        index.memory() as f64 / 1e6
+    );
+    index
+        .insert(None, b"un-de-plus", true)
+        .expect("place pour un nom");
+    println!(
+        "un nom de plus : index de {:.1} Mo",
         index.memory() as f64 / 1e6
     );
 
@@ -103,18 +104,6 @@ fn names(count: usize) {
     report_line("frappe → résultats", times);
 }
 
-/// Mille fichiers vides par dossier.
-fn files(dir: &Path, count: usize) {
-    use rayon::prelude::*;
-    (0..count.div_ceil(1000)).into_par_iter().for_each(|d| {
-        let folder = dir.join(format!("dossier-{d}"));
-        std::fs::create_dir_all(&folder).expect("dossier créé");
-        for n in (d * 1000..count).take(1000) {
-            std::fs::File::create(folder.join(format!("rapport-{n}.txt"))).expect("fichier créé");
-        }
-    });
-}
-
 fn content(count: usize) {
     let dir = tempfile::tempdir().expect("dossier temporaire");
     let docs = dir.path().join("docs");
@@ -122,7 +111,8 @@ fn content(count: usize) {
     let index = volt_index_content::ContentIndex::open(&dir.path().join("index")).expect("index");
     let start = Instant::now();
     let report =
-        volt_index_content::sync(&index, &[docs], &|_, _| Ok(None), &|| true).expect("indexation");
+        volt_index_content::sync(&index, &[docs], Path::new(""), &|_, _| Ok(None), &|| true)
+            .expect("indexation");
     println!(
         "{} documents ({:.1} Mo), indexés en {:.1} s",
         report.indexed,

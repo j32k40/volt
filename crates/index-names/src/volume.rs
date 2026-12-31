@@ -1,11 +1,10 @@
 //! Réponses du service NTFS, appliquées à l'index.
 
-use crate::scan::{from_bytes, is_system_folder};
+use crate::scan::is_system_folder;
 use crate::{Id, NameIndex, SEPARATOR};
 use std::collections::HashMap;
 use std::io::{self, Read};
-use volt_core::files::Change;
-use volt_core::volume::{Moved, Position, Reply};
+use volt_core::volume::{Position, Reply};
 
 fn refuse(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
@@ -57,15 +56,12 @@ fn fill(index: &mut NameIndex, root: Id, input: &mut impl Read) -> io::Result<Po
     }
 }
 
-/// Changements survenus depuis la position demandée.
-pub fn changes(input: &mut impl Read) -> io::Result<(Vec<Change>, Position)> {
+/// Numéros des dossiers dont le contenu a changé depuis la position demandée.
+pub fn changes(input: &mut impl Read) -> io::Result<(Vec<u64>, Position)> {
     let mut out = Vec::new();
     loop {
         match Reply::read(input)? {
-            Reply::Moved(moved) => out.extend(moved.into_iter().map(|m| match m {
-                Moved::Added(p) => Change::Added(from_bytes(&p).into()),
-                Moved::Removed(p) => Change::Removed(from_bytes(&p).into()),
-            })),
+            Reply::Folders(ids) => out.extend(ids),
             Reply::End(position) => return Ok((out, position)),
             _ => return Err(refuse("réponse inattendue")),
         }

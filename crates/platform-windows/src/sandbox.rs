@@ -1,8 +1,9 @@
 //! Exécute `volt-extract` sans aucun droit, sur un seul document.
 //!
 //! Le processus tourne dans un AppContainer sans capacité : ni réseau, ni accès
-//! aux fichiers de l'utilisateur. Un job limite sa mémoire, lui interdit de créer
-//! un autre processus, et le tue avec Volt.
+//! aux fichiers de l'utilisateur. Windows lui réserve un dossier, qui reste vide. Un
+//! job limite sa mémoire et son temps de calcul, lui interdit de créer un autre
+//! processus, et le tue avec Volt.
 
 use crate::handle::Handle;
 use crate::{Error, Result, acl, wide};
@@ -24,10 +25,10 @@ use windows::Win32::Security::Isolation::{
 use windows::Win32::Security::{FreeSid, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES};
 use windows::Win32::System::JobObjects::{
     CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_JOB_MEMORY,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PRIORITY_CLASS, JOB_OBJECT_UILIMIT,
-    JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, SetInformationJobObject,
-    TerminateJobObject,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
+    JOB_OBJECT_LIMIT_PROCESS_TIME, JOB_OBJECT_UILIMIT, JOBOBJECT_BASIC_UI_RESTRICTIONS,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicUIRestrictions,
+    JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
 };
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
@@ -44,14 +45,33 @@ const CONTAINER: &str = "Volt.Extract";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
+    /// Temps de calcul accordé au document.
+    pub cpu: Duration,
+    /// Délai réel, plus long : sur une machine chargée, le processus attend son tour.
     pub time: Duration,
     pub memory: usize,
+}
+
+/// Le texte n'a pas pu être lu, sans que le document soit forcément en cause.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// Le processus n'a pas pu démarrer.
+    Sandbox(Error),
+    /// Délai réel dépassé.
+    TimedOut,
+}
+
+impl From<Error> for Failure {
+    fn from(e: Error) -> Self {
+        Self::Sandbox(e)
+    }
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            time: Duration::from_secs(20),
+            cpu: Duration::from_secs(20),
+            time: Duration::from_secs(120),
             memory: 512 << 20,
         }
     }
@@ -114,10 +134,13 @@ impl Extractor {
         })
     }
 
-    /// Texte du document. `None` s'il est illisible, trop long à traiter, ou s'il a
-    /// fait échouer le processus. Une erreur signifie que le processus n'a pas pu
-    /// démarrer : le document n'y est pour rien.
-    pub fn extract(&self, kind: Kind, document: &[u8]) -> Result<Option<String>> {
+    /// Texte du document. `None` s'il est illisible, s'il demande trop de calcul ou de
+    /// mémoire, ou s'il a fait échouer le processus.
+    pub fn extract(
+        &self,
+        kind: Kind,
+        document: &[u8],
+    ) -> std::result::Result<Option<String>, Failure> {
         let job = self.job()?;
         let (child_in, mut parent_in) = pipe::<Handle, File>(true)?;
         let (parent_out, child_out) = pipe::<File, Handle>(false)?;
@@ -143,7 +166,8 @@ impl Extractor {
             // SAFETY: `job` est ouvert.
             let _ = unsafe { TerminateJobObject(job.0, 1) };
             match (failure, answer) {
-                (Some(e), _) => Err(e),
+                (Some(e), _) => Err(e.into()),
+                (None, Err(_)) => Err(Failure::TimedOut),
                 (None, Ok(Ok(text))) => Ok(text),
                 (None, _) => Ok(None),
             }
@@ -155,7 +179,11 @@ impl Extractor {
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS
             | JOB_OBJECT_LIMIT_JOB_MEMORY
             | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | JOB_OBJECT_LIMIT_PROCESS_TIME
             | JOB_OBJECT_LIMIT_PRIORITY_CLASS;
+        // En unités de 100 ns.
+        limits.BasicLimitInformation.PerProcessUserTimeLimit =
+            i64::try_from(self.limits.cpu.as_nanos() / 100).unwrap_or(i64::MAX);
         limits.BasicLimitInformation.ActiveProcessLimit = 1;
         limits.BasicLimitInformation.PriorityClass = IDLE_PRIORITY_CLASS.0;
         limits.JobMemoryLimit = self.limits.memory;
@@ -209,7 +237,7 @@ impl Extractor {
         };
         // Rien sur l'utilisateur n'est transmis. Pour un AppContainer, Windows exige
         // LOCALAPPDATA, dont il tire aussi TEMP : cette valeur ne révèle rien, et le
-        // processus n'a de toute façon accès à aucun dossier.
+        // processus n'a accès qu'au dossier vide que Windows réserve à ce conteneur.
         let environment: Vec<u16> = "LOCALAPPDATA=C:\\Windows\0\0".encode_utf16().collect();
         let mut info = PROCESS_INFORMATION::default();
         // SAFETY: `exe` se termine par un zéro et est passé comme programme, sans

@@ -35,6 +35,26 @@ pub struct Item {
     pub subtitle: String,
     pub tag: &'static str,
     pub action: Action,
+    pub icon: Option<IconKey>,
+}
+
+/// Icône d'un résultat. Les fichiers d'un même type partagent la même.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum IconKey {
+    App(App),
+    Program(Vec<u8>),
+    /// Extension en minuscules, vide si le nom n'en a pas.
+    Type(String),
+    Folder,
+}
+
+impl IconKey {
+    fn of_file(name: &str) -> Self {
+        // Une extension connue de Windows est courte, et sans espace.
+        let extension = name.rsplit_once('.').map(|(_, e)| e.to_lowercase());
+        let known = |e: &String| e.len() <= 16 && e.chars().all(char::is_alphanumeric);
+        Self::Type(extension.filter(known).unwrap_or_default())
+    }
 }
 
 impl Action {
@@ -58,6 +78,7 @@ fn file_id(path: &[u8]) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileHit {
     pub path: Vec<u8>,
+    pub dir: bool,
     pub score: u32,
 }
 
@@ -113,6 +134,7 @@ impl Sources<'_> {
             subtitle: text::display_safe(query),
             tag: self.texts.tag_copy,
             action: Action::Copy(value.into_bytes()),
+            icon: None,
         })
     }
 
@@ -133,7 +155,7 @@ impl Sources<'_> {
         ranked
             .into_iter()
             .take(MAX_FILES)
-            .map(|(_, f)| self.file(&f.path, None))
+            .map(|(_, f)| self.file(&f.path, f.dir, None))
             .collect()
     }
 
@@ -141,13 +163,18 @@ impl Sources<'_> {
         self.passages
             .iter()
             .take(MAX_PASSAGES)
-            .map(|p| self.file(&p.path, Some(&p.excerpt)))
+            .map(|p| self.file(&p.path, false, Some(&p.excerpt)))
             .collect()
     }
 
-    fn file(&self, path: &[u8], excerpt: Option<&str>) -> Item {
+    fn file(&self, path: &[u8], dir: bool, excerpt: Option<&str>) -> Item {
         let text = String::from_utf8_lossy(path);
         let (folder, name) = text.rsplit_once(['\\', '/']).unwrap_or(("", &text));
+        let icon = match IconKey::of_file(name) {
+            _ if dir => IconKey::Folder,
+            IconKey::Type(e) if e == "exe" => IconKey::Program(path.to_vec()),
+            other => other,
+        };
         Item {
             title: text::display_safe(name),
             subtitle: excerpt.map_or_else(|| text::display_safe(folder), str::to_owned),
@@ -157,6 +184,7 @@ impl Sources<'_> {
                 self.texts.tag_file
             },
             action: Action::Open(path.to_vec()),
+            icon: Some(icon),
         }
     }
 
@@ -166,6 +194,7 @@ impl Sources<'_> {
             subtitle: String::new(),
             tag: self.texts.tag_web,
             action: Action::OpenUrl(url),
+            icon: None,
         }
     }
 
@@ -174,11 +203,16 @@ impl Sources<'_> {
         let mut ranked = Vec::new();
         let mut add = |score: u32, title: &str, tag, action: Action| {
             let id = action.usage_id().unwrap_or_default();
+            let icon = match &action {
+                Action::Launch(app) => Some(IconKey::App(app.clone())),
+                _ => None,
+            };
             let item = Item {
                 title: text::display_safe(title),
                 subtitle: String::new(),
                 tag,
                 action,
+                icon,
             };
             ranked.push((self.usage.rank(score, &id, self.now), item));
         };
@@ -228,10 +262,12 @@ mod tests {
             files: &[
                 FileHit {
                     path: br"C:\a\finances.xlsx".to_vec(),
+                    dir: false,
                     score: 3900,
                 },
                 FileHit {
                     path: br"C:\b\fiche.txt".to_vec(),
+                    dir: false,
                     score: 3800,
                 },
             ],

@@ -8,6 +8,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use volt_core::extraction::{Extracted, Kind, Unavailable};
+use volt_core::files::Change;
 
 /// Enregistre régulièrement : une interruption ne perd que le dernier lot.
 const BATCH: usize = 200;
@@ -26,12 +27,14 @@ pub struct Report {
     pub removed: usize,
 }
 
+/// `skip` est le dossier de Volt : l'indexer changerait l'index, sans fin.
 /// `extract` lit un PDF ou un fichier Office, dans un processus isolé, et donne
 /// `None` si le document est illisible. `go_on` est
 /// consulté avant chaque fichier : il peut attendre (batterie) ou arrêter.
 pub fn sync(
     index: &ContentIndex,
     folders: &[PathBuf],
+    skip: &Path,
     extract: &dyn Fn(Kind, &[u8]) -> Extracted,
     go_on: &dyn Fn() -> bool,
 ) -> tantivy::Result<Report> {
@@ -49,7 +52,8 @@ pub fn sync(
     let mut unreadable: Vec<Vec<u8>> = Vec::new();
 
     while let Some(dir) = pending.pop() {
-        if rules::skip_folder(&dir.to_string_lossy()) || !visited.insert(dir.clone()) {
+        if dir == skip || rules::skip_folder(&dir.to_string_lossy()) || !visited.insert(dir.clone())
+        {
             continue;
         }
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -101,8 +105,33 @@ pub fn sync(
             report.removed += 1;
         }
     }
-    update.commit()?;
+    // Sans changement, ne rien écrire : cela réveillerait la surveillance du dossier
+    // s'il contient aussi l'index.
+    if report.indexed + report.removed > 0 {
+        update.commit()?;
+    }
     Ok(report)
+}
+
+/// Vrai si ce changement peut modifier l'index : le reste ne déclenche rien.
+pub fn concerns(index: &ContentIndex, skip: &Path, change: &Change) -> bool {
+    let wanted = |path: &Path| {
+        !path.starts_with(skip)
+            && !path
+                .ancestors()
+                .any(|dir| rules::skip_folder(&dir.to_string_lossy()))
+    };
+    // La taille n'est pas connue ici : toute taille acceptée convient.
+    let readable = |path: &Path| rules::classify(&path.to_string_lossy(), 1).is_some();
+    let arrived = |path: &Path| {
+        wanted(path) && (readable(path) || fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()))
+    };
+    match change {
+        Change::Modified(path) => wanted(path) && readable(path),
+        Change::Added(path) => arrived(path),
+        Change::Removed(path) => index.knows(&path_bytes(path)),
+        Change::Renamed(from, to) => index.knows(&path_bytes(from)) || arrived(to),
+    }
 }
 
 fn stamp(meta: &Metadata) -> Stamp {
@@ -191,6 +220,7 @@ mod tests {
         sync(
             index,
             &[dir.join("docs")],
+            &dir.join("index"),
             &|_, b| Ok(Some(String::from_utf8_lossy(b).into())),
             &|| true,
         )
@@ -272,6 +302,7 @@ mod tests {
         let r = sync(
             &index,
             &[tmp.path().join("docs")],
+            Path::new(""),
             &|_, _| Ok(None),
             &|| {
                 left.set(left.get() - 1);
@@ -287,14 +318,21 @@ mod tests {
     fn a_failing_sandbox_does_not_condemn_the_document() {
         let (tmp, index) = setup();
         let docs = [tmp.path().join("docs")];
-        sync(&index, &docs, &|_, _| Err(Unavailable), &|| true).unwrap();
+        sync(
+            &index,
+            &docs,
+            Path::new(""),
+            &|_, _| Err(Unavailable),
+            &|| true,
+        )
+        .unwrap();
         assert_eq!(found(&index, "contrat"), Vec::<String>::new());
         // Le document n'a pas changé, mais il est réessayé.
         assert_eq!(all(&index, tmp.path()).indexed, 1);
         assert_eq!(found(&index, "contrat"), ["c.pdf"]);
         // Un document vraiment illisible, lui, n'est lu qu'une fois.
         fs::write(docs[0].join("d.pdf"), "abime").unwrap();
-        let unreadable = || sync(&index, &docs, &|_, _| Ok(None), &|| true).unwrap();
+        let unreadable = || sync(&index, &docs, Path::new(""), &|_, _| Ok(None), &|| true).unwrap();
         assert_eq!((unreadable().indexed, unreadable().indexed), (1, 0));
     }
 
@@ -306,8 +344,37 @@ mod tests {
         assert_eq!(all(&index, tmp.path()).removed, 0);
         assert_eq!(found(&index, "annulee"), ["b.md"]);
         // Un dossier retiré des réglages, lui, est oublié.
-        let r = sync(&index, &[], &|_, _| Ok(None), &|| true).unwrap();
+        let r = sync(&index, &[], Path::new(""), &|_, _| Ok(None), &|| true).unwrap();
         assert_eq!((r.removed, index.len()), (6, 0));
+    }
+
+    #[test]
+    fn choosing_the_whole_profile_does_not_loop() {
+        let (tmp, index) = setup();
+        let all = [tmp.path().to_owned()];
+        let skip = tmp.path().join("index");
+        let again = || sync(&index, &all, &skip, &|_, _| Ok(None), &|| true).unwrap();
+        assert!(again().indexed > 0);
+        // L'index lui-même (« meta.json ») n'est pas lu, et rien n'est réécrit.
+        let meta = || fs::metadata(skip.join("meta.json")).unwrap().modified();
+        let before = meta().unwrap();
+        assert_eq!(again().indexed, 0);
+        assert_eq!(meta().unwrap(), before);
+
+        let docs = tmp.path().join("docs");
+        let concerned = |change| concerns(&index, &skip, &change);
+        assert!(concerned(Change::Modified(docs.join("a.txt"))));
+        assert!(concerned(Change::Removed(docs.join("a.txt"))));
+        assert!(concerned(Change::Removed(docs.join("sous"))));
+        assert!(concerned(Change::Added(docs.join("sous"))));
+        assert!(concerned(Change::Renamed(
+            docs.join("a.txt"),
+            docs.join("a.zip")
+        )));
+        assert!(!concerned(Change::Modified(skip.join("meta.json"))));
+        assert!(!concerned(Change::Modified(docs.join("film.mkv"))));
+        assert!(!concerned(Change::Removed(docs.join("a.tx"))));
+        assert!(!concerned(Change::Added(docs.join("sous/.ssh/config.txt"))));
     }
 
     #[test]

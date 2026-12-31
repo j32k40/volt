@@ -16,7 +16,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
-  RUSTFLAGS: -D warnings
+  # Pas de RUSTFLAGS ici : cette variable annulerait celles de .cargo/config.toml.
 
 jobs:
   tests:
@@ -26,7 +26,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Une version publiée est toujours compilée sans cache : celui-ci peut venir
+      # d'une autre exécution.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # L'extracteur doit exister à côté de volt.exe pour le test de bout en bout.
@@ -37,6 +40,10 @@ jobs:
       - name: Essai du service NTFS
         if: success() || failure()
         run: cargo test -p volt-service --locked --test service -- --ignored --nocapture
+      # Crée, monte puis retire un disque virtuel.
+      - name: Essai d'un disque qui arrive et repart
+        if: success() || failure()
+        run: cargo test -p volt-platform-windows --locked --test windows -- --ignored --nocapture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -52,7 +59,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Une version publiée est toujours compilée sans cache : celui-ci peut venir
+      # d'une autre exécution.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
       - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: cargo-about
@@ -79,7 +89,7 @@ jobs:
         if: success() || failure()
         shell: pwsh
         run: |
-          (Get-CimInstance Win32_Processor).Name
+          (Get-CimInstance Win32_Processor | Format-List Name, NumberOfLogicalProcessors | Out-String).Trim()
           cargo build --release --locked -p volt-bench
           target/release/volt-bench names
           target/release/volt-bench content
@@ -103,8 +113,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      # Le fuzzing compile avec des options de débogage de la version nightly.
-      RUSTFLAGS: ""
       TOOLCHAIN: nightly-2026-12-29
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

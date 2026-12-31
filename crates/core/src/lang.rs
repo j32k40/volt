@@ -52,8 +52,9 @@ texts! {
     set_shortcuts_bad: "Raccourci web incorrect, ligne", "Invalid web shortcut, line";
     set_folders: "Dossiers dont le contenu est indexé", "Folders whose contents are indexed";
     set_folders_help: "Les clés, fichiers .env, coffres de mots de passe et profils de navigateur sont exclus. Un mot de passe écrit dans un document ordinaire sera indexé.", "Keys, .env files, password vaults and browser profiles are excluded. A password written in an ordinary document will be indexed.";
+    unprotected: "Contenu non indexé : ce disque ne permet pas de réserver l’index à votre compte. Placez Volt sur un disque NTFS.", "Contents not indexed: this disk cannot keep the index private to your account. Put Volt on an NTFS disk.";
     still_running: "Volt est toujours ouvert. Quittez-le depuis son icône près de l’horloge.", "Volt is still open. Quit it from its icon near the clock.";
-    service_kept: "Le service d’indexation NTFS n’a pas été retiré. Pour le retirer, lancez en administrateur : volt-service.exe uninstall. Détail :", "The NTFS indexing service was not removed. To remove it, run as administrator: volt-service.exe uninstall. Details:";
+    service_kept: "Le service d’indexation NTFS n’a pas été retiré. Relancez la désinstallation et acceptez la demande de Windows. Détail :", "The NTFS indexing service was not removed. Uninstall again and accept the Windows prompt. Details:";
     add_folder: "Ajouter un dossier…", "Add folder…";
     remove_folder: "Retirer", "Remove";
     save: "Enregistrer", "Save";

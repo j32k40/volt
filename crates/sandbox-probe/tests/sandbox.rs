@@ -5,7 +5,7 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use volt_core::extraction::Kind;
-use volt_platform_windows::sandbox::{Extractor, Limits};
+use volt_platform_windows::sandbox::{Extractor, Failure, Limits};
 
 const PROBE: &str = env!("CARGO_BIN_EXE_volt-sandbox-probe");
 
@@ -57,14 +57,25 @@ fn network_and_processes_are_blocked() {
 #[test]
 fn runaway_processes_are_killed() {
     let limits = Limits {
-        time: Duration::from_secs(2),
+        cpu: Duration::from_secs(1),
+        time: Duration::from_secs(60),
         memory: 64 << 20,
     };
     let start = Instant::now();
-    assert_eq!(probe(limits).extract(Kind::Pdf, b"hang"), Ok(None));
-    assert!(start.elapsed() < Duration::from_secs(5));
+    // Un calcul sans fin est la faute du document.
+    assert_eq!(probe(limits).extract(Kind::Pdf, b"burn"), Ok(None));
+    assert!(start.elapsed() < Duration::from_secs(30));
     assert_eq!(probe(limits).extract(Kind::Pdf, b"memory"), Ok(None));
     assert_eq!(probe(limits).extract(Kind::Pdf, b"crash"), Ok(None));
+    // Un processus qui attend sans calculer : la machine est peut-être en cause.
+    let short = Limits {
+        time: Duration::from_secs(2),
+        ..limits
+    };
+    let start = Instant::now();
+    let answer = probe(short).extract(Kind::Pdf, b"hang");
+    assert_eq!(answer, Err(Failure::TimedOut));
+    assert!(start.elapsed() < Duration::from_secs(5));
 }
 
 #[test]

@@ -1,25 +1,36 @@
 //! Service de contenu : indexe en arrière-plan les dossiers choisis.
 
-use crate::names::{background, settle};
+use crate::names::background;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, OnceLock, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use volt::engine::Passage;
-use volt_core::extraction::Unavailable;
-use volt_index_content::{ContentIndex, sync};
+use volt_core::extraction::{Extracted, Kind, Unavailable};
+use volt_index_content::{ContentIndex, concerns, sync};
 use volt_platform_windows::drives::{self, Event, Watch, Watcher};
-use volt_platform_windows::sandbox::{Extractor, Limits};
-use volt_platform_windows::system;
+use volt_platform_windows::sandbox::{Extractor, Failure, Limits};
+use volt_platform_windows::{system, volumes};
 
 /// Une rafale d'enregistrements ne déclenche qu'une seule mise à jour.
 const QUIET: Duration = Duration::from_secs(15);
+/// Un fichier modifié sans arrêt ne retarde pas les autres au-delà.
+const MAX_WAIT: Duration = Duration::from_secs(120);
 const BATTERY_CHECK: Duration = Duration::from_secs(30);
 const MAX_PASSAGES: usize = 6;
+/// Essais d'un document que l'extracteur n'arrive pas à traiter à temps.
+const MAX_TRIES: u8 = 3;
 
 enum Message {
     Folders(Vec<PathBuf>),
     Changed,
+    /// Ce dossier n'est plus surveillé.
+    Lost(PathBuf),
+    /// Un disque est apparu ou a disparu.
+    Volumes,
 }
 
 #[derive(Clone)]
@@ -31,7 +42,13 @@ pub struct Content {
 }
 
 impl Content {
-    pub fn start(dir: PathBuf, extractor: PathBuf, folders: Vec<PathBuf>) -> std::io::Result<Self> {
+    /// `data` est le dossier de Volt, qui n'est jamais indexé.
+    pub fn start(
+        data: PathBuf,
+        dir: PathBuf,
+        extractor: PathBuf,
+        folders: Vec<PathBuf>,
+    ) -> std::io::Result<Self> {
         let (tx, rx) = channel();
         let content = Self {
             index: Arc::default(),
@@ -43,9 +60,20 @@ impl Content {
             let Ok(opened) = ContentIndex::open(&dir) else {
                 return;
             };
+            if index.set(opened).is_err() {
+                return;
+            }
+            let arrived = tx.clone();
+            // En cas d'échec, un disque branché plus tard attendra le prochain
+            // changement.
+            let _ = volumes::on_change(move || {
+                let _ = arrived.send(Message::Volumes);
+            });
             let service = Service {
-                index: index.get_or_init(|| opened),
+                index,
+                data,
                 extractor: Extractor::new(&extractor, Limits::default()).ok(),
+                tries: RefCell::default(),
                 tx,
                 rx,
             };
@@ -81,53 +109,116 @@ impl Content {
     }
 }
 
-struct Service<'a> {
-    index: &'a ContentIndex,
+/// Ce qui s'est passé depuis le début de la dernière mise à jour.
+#[derive(Default)]
+struct News {
+    folders: Option<Vec<PathBuf>>,
+    lost: Vec<PathBuf>,
+    /// Une mise à jour est nécessaire.
+    changed: bool,
+}
+
+impl News {
+    fn add(&mut self, message: Message) {
+        self.changed = true;
+        match message {
+            Message::Folders(folders) => self.folders = Some(folders),
+            Message::Lost(folder) => self.lost.push(folder),
+            Message::Changed | Message::Volumes => {}
+        }
+    }
+}
+
+struct Service {
+    index: Arc<OnceLock<ContentIndex>>,
+    data: PathBuf,
     /// Absent si le bac à sable est indisponible : PDF et Office sont alors ignorés.
     extractor: Option<Extractor>,
+    /// Documents pas lus à temps, par empreinte, et nombre d'essais.
+    tries: RefCell<HashMap<u64, u8>>,
     tx: Sender<Message>,
     rx: Receiver<Message>,
 }
 
-impl Service<'_> {
+impl Service {
     fn run(&self, mut folders: Vec<PathBuf>) {
-        let mut _watchers = self.watch(&folders);
+        let Some(index) = self.index.get() else {
+            return;
+        };
+        let mut watchers = HashMap::new();
+        self.watch(&folders, &mut watchers);
         loop {
-            let news = std::cell::RefCell::new(Vec::new());
+            let news = RefCell::new(News::default());
             let go_on = || self.may_continue(&news);
-            let extract = |kind, bytes: &[u8]| {
-                let extractor = self.extractor.as_ref().ok_or(Unavailable)?;
-                extractor.extract(kind, bytes).map_err(|_| Unavailable)
-            };
+            let extract = |kind, bytes: &[u8]| self.extract(kind, bytes);
             // Une erreur d'écriture (disque plein) sera retentée au prochain changement.
-            let _ = sync(self.index, &folders, &extract, &go_on);
+            let _ = sync(index, &folders, &self.data, &extract, &go_on);
             let mut news = news.into_inner();
-            if !news.iter().any(|m| matches!(m, Message::Folders(_))) {
-                let Some(more) = settle(&self.rx, QUIET) else {
-                    return;
-                };
-                news.extend(more);
+            if !self.settle(&mut news) {
+                return;
             }
-            let latest = news.into_iter().rev().find_map(|m| match m {
-                Message::Folders(f) => Some(f),
-                Message::Changed => None,
-            });
-            if let Some(latest) = latest {
+            for folder in news.lost {
+                watchers.remove(&folder);
+            }
+            if let Some(latest) = news.folders {
                 folders = latest;
-                _watchers = self.watch(&folders);
+                watchers.retain(|folder, _| folders.contains(folder));
+            }
+            // Un disque revenu est de nouveau surveillé.
+            self.watch(&folders, &mut watchers);
+        }
+    }
+
+    fn extract(&self, kind: Kind, bytes: &[u8]) -> Extracted {
+        let extractor = self.extractor.as_ref().ok_or(Unavailable)?;
+        match extractor.extract(kind, bytes) {
+            Ok(text) => Ok(text),
+            Err(Failure::Sandbox(_)) => Err(Unavailable),
+            Err(Failure::TimedOut) => {
+                // Machine chargée, ou document qui bloque l'extracteur : seul le nombre
+                // d'essais les distingue.
+                let mut hasher = DefaultHasher::new();
+                bytes.hash(&mut hasher);
+                let mut tries = self.tries.borrow_mut();
+                let count = tries.entry(hasher.finish()).or_default();
+                *count += 1;
+                if *count < MAX_TRIES {
+                    Err(Unavailable)
+                } else {
+                    Ok(None)
+                }
             }
         }
     }
 
+    /// Attend qu'une mise à jour soit utile, puis que les changements se calment.
+    /// Une nouvelle liste de dossiers n'attend pas. `false` si Volt se ferme.
+    fn settle(&self, news: &mut News) -> bool {
+        if !news.changed {
+            let Ok(message) = self.rx.recv() else {
+                return false;
+            };
+            news.add(message);
+        }
+        let start = Instant::now();
+        while news.folders.is_none() && start.elapsed() < MAX_WAIT {
+            match self.rx.recv_timeout(QUIET) {
+                Ok(message) => news.add(message),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => return false,
+            }
+        }
+        true
+    }
+
     /// Attend tant que l'ordinateur est sur batterie. S'arrête si les dossiers
     /// changent, pour repartir avec la nouvelle liste.
-    fn may_continue(&self, news: &std::cell::RefCell<Vec<Message>>) -> bool {
+    fn may_continue(&self, news: &RefCell<News>) -> bool {
         loop {
             match self.rx.try_recv() {
-                Ok(m) => {
-                    let restart = matches!(m, Message::Folders(_));
-                    news.borrow_mut().push(m);
-                    if restart {
+                Ok(message) => {
+                    news.borrow_mut().add(message);
+                    if news.borrow().folders.is_some() {
                         return false;
                     }
                 }
@@ -140,16 +231,35 @@ impl Service<'_> {
         }
     }
 
-    fn watch(&self, folders: &[PathBuf]) -> Vec<Watcher> {
-        let one = |folder: &Path| {
-            let tx = self.tx.clone();
-            drives::watch(folder, Watch::Contents, move |event| {
-                if !matches!(event, Event::Lost) {
-                    let _ = tx.send(Message::Changed);
+    /// Surveille les dossiers qui ne le sont pas encore.
+    fn watch(&self, folders: &[PathBuf], watchers: &mut HashMap<PathBuf, Watcher>) {
+        for folder in folders {
+            if !watchers.contains_key(folder)
+                && let Some(watcher) = self.watch_one(folder)
+            {
+                watchers.insert(folder.clone(), watcher);
+            }
+        }
+    }
+
+    fn watch_one(&self, folder: &Path) -> Option<Watcher> {
+        let (tx, index) = (self.tx.clone(), self.index.clone());
+        let (data, root) = (self.data.clone(), folder.to_owned());
+        drives::watch(folder, Watch::Contents, move |event| {
+            let message = match event {
+                Event::Changes(changes) => {
+                    let Some(index) = index.get() else { return };
+                    // La plupart des changements ne concernent aucun document.
+                    if !changes.iter().any(|c| concerns(index, &data, c)) {
+                        return;
+                    }
+                    Message::Changed
                 }
-            })
-            .ok()
-        };
-        folders.iter().filter_map(|f| one(f)).collect()
+                Event::Overflow => Message::Changed,
+                Event::Lost | Event::Released => Message::Lost(root.clone()),
+            };
+            let _ = tx.send(message);
+        })
+        .ok()
     }
 }

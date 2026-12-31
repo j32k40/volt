@@ -47,6 +47,10 @@ Filename: "{app}\volt.exe"; Parameters: "--uninstall"; Flags: waituntilterminate
 ; Index, réglages et statistiques d'usage.
 Type: filesandordirs; Name: "{localappdata}\Volt"
 
+[CustomMessages]
+fr.RemoveService=Le service d'indexation NTFS va d'abord être retiré. Windows demandera votre accord.%n%nDésinstaller Volt ?
+en.RemoveService=The NTFS indexing service will be removed first. Windows will ask for your approval.%n%nUninstall Volt?
+
 [Code]
 function ServiceInstalled: Boolean;
 begin
@@ -62,4 +66,17 @@ begin
   if FileExists(ExpandConstant('{app}\volt.exe')) then
     if not Exec(ExpandConstant('{app}\volt.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       Result := 'Volt est toujours ouvert. / Volt is still running.';
+end;
+
+{ Le service est retiré avant tout fichier : si l'utilisateur refuse, rien n'est
+  désinstallé, et il ne reste jamais de service sans Volt. }
+function InitializeUninstall: Boolean;
+var
+  Code: Integer;
+begin
+  Result := True;
+  if ServiceInstalled then
+    Result := (UninstallSilent or (MsgBox(CustomMessage('RemoveService'), mbConfirmation, MB_YESNO) = IDYES))
+      and Exec(ExpandConstant('{app}\volt.exe'), '--uninstall', '', SW_SHOW, ewWaitUntilTerminated, Code)
+      and (Code = 0);
 end;

@@ -4,6 +4,8 @@
 use crate::handle::Handle;
 use crate::window::Window;
 use crate::{Result, wide};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use volt_core::hotkey::{Hotkey, Key};
 use windows::Win32::Foundation::{E_FAIL, HANDLE, HGLOBAL, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -14,6 +16,9 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Security::{
     ImpersonateLoggedOnUser, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, LogonUserW,
     RevertToSelf,
+};
+use windows::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
 };
 use windows::Win32::System::Com::CoCreateGuid;
 use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
@@ -255,6 +260,18 @@ impl Drop for LoggedOn {
             std::process::abort();
         }
     }
+}
+
+/// Numéro NTFS d'un dossier, tel que le journal le note.
+pub fn file_id(dir: &std::path::Path) -> Result<u64> {
+    let dir = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(dir)?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `dir` est ouvert et `info` valide pendant l'appel.
+    unsafe { GetFileInformationByHandle(HANDLE(dir.as_raw_handle()), &mut info)? };
+    Ok(u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow))
 }
 
 /// Mot de passe d'un compte d'essai, conforme aux règles de complexité.

@@ -4,7 +4,7 @@ use crate::handle::Handle;
 use crate::{Result, wide};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
-use windows::Win32::Foundation::{HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{ERROR_NOT_SUPPORTED, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     SE_FILE_OBJECT, SetNamedSecurityInfoW,
@@ -14,6 +14,8 @@ use windows::Win32::Security::{
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
     TokenUser,
 };
+use windows::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+use windows::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{BOOL, PCWSTR, PWSTR};
 
@@ -91,8 +93,35 @@ fn set(path: &Path, sddl: &str) -> Result<()> {
     }
 }
 
-/// Réserve un dossier, et ce qu'il contiendra, à l'utilisateur et au système.
+/// Vrai si le disque de ce dossier enregistre des droits d'accès. Ce n'est pas le cas
+/// de FAT et d'exFAT, où les changer peut réussir sans rien protéger.
+fn has_access_rights(dir: &Path) -> Result<bool> {
+    let dir = crate::wide_units(dir.as_os_str().encode_wide().collect())?;
+    // MAX_PATH, plus le zéro final.
+    let mut root = [0u16; 261];
+    let mut flags = 0;
+    // SAFETY: `dir` se termine par un zéro ; `root` est transmis avec sa taille, et
+    // Windows le termine par un zéro.
+    unsafe {
+        GetVolumePathNameW(PCWSTR(dir.as_ptr()), &mut root)?;
+        GetVolumeInformationW(
+            PCWSTR(root.as_ptr()),
+            None,
+            None,
+            None,
+            Some(&mut flags),
+            None,
+        )?;
+    }
+    Ok(flags & FILE_PERSISTENT_ACLS != 0)
+}
+
+/// Réserve un dossier, et ce qu'il contiendra, à l'utilisateur et au système. Échoue
+/// si le disque ne le permet pas.
 pub fn make_private(dir: &Path) -> Result<()> {
+    if !has_access_rights(dir)? {
+        return Err(ERROR_NOT_SUPPORTED.into());
+    }
     let user = current_user_sid()?;
     set(dir, &format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{user})"))
 }

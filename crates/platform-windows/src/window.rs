@@ -3,8 +3,8 @@
 use crate::Result;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    DwmSetWindowAttribute,
+    DWMWA_CLOAK, DWMWA_CLOAKED, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_ROUND, DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
@@ -12,7 +12,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, IsWindow, IsWindowVisible,
-    SetForegroundWindow, SetWindowLongPtrW, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 /// Fenêtre désignée par sa valeur numérique. Un identifiant périmé ne provoque
@@ -87,9 +88,66 @@ impl Window {
         unsafe { GetForegroundWindow() == self.hwnd() }
     }
 
+    /// Masque la fenêtre sans perdre son dessin : Windows continue de la composer,
+    /// mais ne la montre pas et ne lui envoie aucun clic.
+    fn cloak(self, hidden: bool) -> Result<()> {
+        let hidden = windows::core::BOOL::from(hidden);
+        // SAFETY: la valeur reste valide pendant l'appel et la taille est la sienne.
+        unsafe {
+            DwmSetWindowAttribute(
+                self.hwnd(),
+                DWMWA_CLOAK,
+                (&raw const hidden).cast(),
+                size_of_val(&hidden) as u32,
+            )
+        }
+    }
+
+    fn is_cloaked(self) -> bool {
+        let mut why = 0u32;
+        // SAFETY: `why` reste valide pendant l'appel et la taille est la sienne.
+        let read = unsafe {
+            DwmGetWindowAttribute(
+                self.hwnd(),
+                DWMWA_CLOAKED,
+                (&raw mut why).cast(),
+                size_of_val(&why) as u32,
+            )
+        };
+        read.is_ok() && why != 0
+    }
+
+    /// Fait disparaître la fenêtre ; Windows rend le premier plan à la précédente.
+    pub fn conceal(self) {
+        let _ = self.cloak(true);
+        // SAFETY: appel sans pointeur, identifiant vérifié par Windows.
+        let _ = unsafe { ShowWindow(self.hwnd(), SW_HIDE) };
+    }
+
+    /// Après `conceal` : la fenêtre se redessine sans être montrée, pour que `reveal`
+    /// n'ait plus rien à attendre.
+    pub fn redraw_concealed(self) {
+        if self.cloak(true).is_ok() {
+            // SAFETY: appel sans pointeur, identifiant vérifié par Windows.
+            let _ = unsafe { ShowWindow(self.hwnd(), SW_SHOWNOACTIVATE) };
+        }
+    }
+
+    /// Montre la fenêtre et demande le focus clavier.
+    pub fn reveal(self) -> bool {
+        let _ = self.cloak(false);
+        // SAFETY: appel sans pointeur, identifiant vérifié par Windows. Sans effet si
+        // la fenêtre n'était que masquée.
+        let _ = unsafe { ShowWindow(self.hwnd(), SW_SHOW) };
+        self.focus()
+    }
+
     pub fn is_visible(self) -> bool {
         // SAFETY: appels sans pointeur, identifiant vérifié par Windows.
-        unsafe { IsWindow(Some(self.hwnd())).as_bool() && IsWindowVisible(self.hwnd()).as_bool() }
+        let shown = unsafe {
+            IsWindow(Some(self.hwnd())).as_bool() && IsWindowVisible(self.hwnd()).as_bool()
+        };
+        shown && !self.is_cloaked()
     }
 }
 

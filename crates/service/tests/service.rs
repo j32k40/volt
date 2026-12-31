@@ -4,13 +4,12 @@
 #![cfg(windows)]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
-use volt_core::files::Change;
 use volt_core::volume::{Position, Reply, Request};
 use volt_index_names::{NameIndex, scan, volume};
-use volt_platform_windows::{service, testing};
+use volt_platform_windows::{ntfs, service, testing};
 
 const DIR: &str = r"C:\volt-essai-service";
 const ACCOUNT: &str = "volt-essai";
@@ -53,12 +52,18 @@ fn list() -> (NameIndex, Position) {
     (index, position)
 }
 
-fn changes(since: Position) -> std::io::Result<(Vec<Change>, Position)> {
+/// Dossiers changés, retrouvés avec les droits de l'appelant comme le fait Volt.
+fn changes(since: Position) -> std::io::Result<(Vec<PathBuf>, Position)> {
     let mut pipe = service::connect().unwrap();
     Request::Changes { drive: b'C', since }
         .write(&mut pipe)
         .unwrap();
-    volume::changes(&mut pipe)
+    let (ids, now) = volume::changes(&mut pipe)?;
+    let root = ntfs::Root::open(b'C').unwrap();
+    // Aucun numéro ne désigne un dossier que l'appelant ne peut pas ouvrir, sauf s'il
+    // a été supprimé entre-temps.
+    let dirs = ids.into_iter().filter_map(|id| root.folder(id).ok());
+    Ok((dirs.collect(), now))
 }
 
 fn has(index: &NameIndex, path: &str) -> bool {
@@ -107,6 +112,11 @@ fn service_lists_only_what_the_client_may_see() {
     );
     assert!(!privileges.contains("SeDebugPrivilege"), "{privileges}");
     assert!(system("sc.exe", &["qsidtype", service::NAME]).contains("RESTRICTED"));
+    let config = system("sc.exe", &["qc", service::NAME]);
+    assert!(
+        config.contains("AUTO_START") && config.contains("LocalSystem"),
+        "{config}"
+    );
 
     // En administrateur : tout est visible, et rien ne manque par rapport à un
     // parcours normal du même dossier.
@@ -152,6 +162,10 @@ fn service_lists_only_what_the_client_may_see() {
     fs::remove_file(dir.join("visible-été.txt")).unwrap();
     fs::write(secret.join("nouveau-cache.txt"), "").unwrap();
     fs::write(below.join("nouveau-dessous.txt"), "").unwrap();
+    let (secret_id, below_id) = (
+        testing::file_id(&secret).unwrap(),
+        testing::file_id(&below).unwrap(),
+    );
     let start = Instant::now();
     let (moved, after) = changes(before).unwrap();
     println!(
@@ -159,23 +173,26 @@ fn service_lists_only_what_the_client_may_see() {
         moved.len(),
         start.elapsed()
     );
-    let added = |list: &[Change], p: &Path| list.contains(&Change::Added(p.into()));
-    let removed = |list: &[Change], p: &Path| list.contains(&Change::Removed(p.into()));
-    assert!(added(&moved, &dir.join("nouveau.txt")) && removed(&moved, &dir.join("nouveau.txt")));
-    assert!(
-        added(&moved, &dir.join("renommé.txt")) && removed(&moved, &dir.join("visible-été.txt"))
-    );
-    assert!(added(&moved, &secret.join("nouveau-cache.txt")));
+    let has_dir = |list: &[PathBuf], dir: &Path| list.iter().any(|d| d == dir);
+    assert!(has_dir(&moved, dir) && has_dir(&moved, &secret) && has_dir(&moved, &below));
     assert!(after.next > before.next && after.journal == before.journal);
     {
         let _user = testing::log_on(ACCOUNT, &password).unwrap();
         let (moved, _) = changes(before).unwrap();
-        assert!(added(&moved, &dir.join("renommé.txt")));
-        assert!(!added(&moved, &secret.join("nouveau-cache.txt")));
-        assert!(!added(&moved, &below.join("nouveau-dessous.txt")));
+        assert!(has_dir(&moved, dir));
+        assert!(!has_dir(&moved, &secret) && !has_dir(&moved, &below));
+        // Le service lui-même ne doit rien en dire : même un numéro serait un indice.
+        let mut pipe = service::connect().unwrap();
+        let ask = Request::Changes {
+            drive: b'C',
+            since: before,
+        };
+        ask.write(&mut pipe).unwrap();
+        let (ids, _) = volume::changes(&mut pipe).unwrap();
+        assert!(!ids.contains(&secret_id) && !ids.contains(&below_id));
     }
 
-    // Un dossier renommé, ou un journal inconnu : la liste complète est à refaire.
+    // Un journal inconnu : la liste complète est à refaire.
     assert!(
         changes(Position {
             journal: 1,
@@ -183,8 +200,9 @@ fn service_lists_only_what_the_client_may_see() {
         })
         .is_err()
     );
+    // Un dossier renommé : son parent est à relire.
     fs::rename(&below, secret.join("autre")).unwrap();
-    assert!(changes(after).is_err());
+    assert!(has_dir(&changes(after).unwrap().0, &secret));
 
     hostile_messages_do_not_stop_the_service();
 

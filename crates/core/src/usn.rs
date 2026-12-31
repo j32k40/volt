@@ -4,6 +4,7 @@ pub const REASON_CREATE: u32 = 0x0000_0100;
 pub const REASON_DELETE: u32 = 0x0000_0200;
 pub const REASON_RENAME_OLD: u32 = 0x0000_1000;
 pub const REASON_RENAME_NEW: u32 = 0x0000_2000;
+pub const REASON_HARD_LINK: u32 = 0x0001_0000;
 
 const DIRECTORY: u32 = 0x10;
 const REPARSE_POINT: u32 = 0x400;

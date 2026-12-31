@@ -1,5 +1,5 @@
-# Mémoire et processeur au repos du vrai Volt, avec au moins un million de noms.
-# Prévu pour une machine jetable : crée beaucoup de fichiers vides.
+# Mémoire et processeur au repos du vrai Volt, sur les disques de cette machine, après
+# une recherche. Prévu pour une machine de CI, qui a plus d'un million de fichiers.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -7,7 +7,7 @@ $bench = 'target\release\volt-bench.exe'
 $dir = Join-Path $env:PUBLIC 'volt-mesure'
 
 Expand-Archive (Get-Item 'target\dist\volt-*-portable.zip') $dir
-& $bench files "$dir\fichiers" 1000000
+Write-Host "$((Get-CimInstance Win32_Processor).Name), $env:NUMBER_OF_PROCESSORS cœurs, $([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)) Go"
 $start = Get-Date
 $volt = Start-Process "$dir\volt.exe" '--background' -PassThru
 # Écrit à la fin de l'indexation, donc absent jusque-là.
@@ -18,6 +18,17 @@ while (-not (Test-Path "$dir\data\names.idx")) {
 $indexed = ((Get-Date) - $start).TotalSeconds
 $names = & $bench count "$dir\data\names.idx"
 Write-Host ("MESURE indexation sans service : {0} noms en {1:n1} s" -f $names, $indexed)
+
+# Barre, polices, icônes et premier parcours de l'index chargés, comme à l'usage.
+Start-Process "$dir\volt.exe" -Wait
+Start-Sleep 1
+$keys = New-Object -ComObject WScript.Shell
+foreach ($text in 'rapport', 'notepad', 'system32') {
+    $keys.SendKeys($text)
+    Start-Sleep 1
+    $keys.SendKeys('^a{BACKSPACE}')
+}
+$keys.SendKeys('{ESC}')
 
 Start-Sleep 30
 $volt.Refresh()

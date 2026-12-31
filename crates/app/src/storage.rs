@@ -12,6 +12,8 @@ pub struct Storage {
     /// Dossier de l'exécutable, où se trouvent aussi `volt-extract.exe` et
     /// `volt-service.exe`.
     program: PathBuf,
+    /// Faux si `dir` est lisible par d'autres (clé USB en FAT, sans droits d'accès).
+    private: bool,
 }
 
 impl Storage {
@@ -28,20 +30,26 @@ impl Storage {
             PathBuf::from(local).join("Volt")
         };
         fs::create_dir_all(&dir)?;
-        // Sans effet sur une clé USB en FAT, qui ne connaît pas les droits.
-        let _ = volt_platform_windows::acl::make_private(&dir);
+        let private = volt_platform_windows::acl::make_private(&dir).is_ok();
         Ok(Self {
             dir,
             program: beside,
+            private,
         })
     }
 
-    pub fn names_index(&self) -> PathBuf {
-        self.dir.join("names.idx")
+    pub fn data(&self) -> &Path {
+        &self.dir
     }
 
-    pub fn content_index(&self) -> PathBuf {
-        self.dir.join("content")
+    /// `None` s'il ne peut pas être réservé à l'utilisateur : rien n'est alors écrit.
+    pub fn names_index(&self) -> Option<PathBuf> {
+        self.private.then(|| self.dir.join("names.idx"))
+    }
+
+    /// `None` dans le même cas.
+    pub fn content_index(&self) -> Option<PathBuf> {
+        self.private.then(|| self.dir.join("content"))
     }
 
     pub fn extractor(&self) -> PathBuf {

@@ -41,8 +41,8 @@ fn start_menu_apps_are_listed_with_icons() {
 fn file_icon_and_hostile_names() {
     let _com = Com::init().unwrap();
     let exe = std::env::current_exe().unwrap();
-    assert!(icon::of_path(exe.to_str().unwrap().as_bytes(), 32).is_ok());
-    assert!(icon::of_path(br"C:\absent\rien.txt", 32).is_err());
+    assert!(icon::of_program(exe.to_str().unwrap().as_bytes(), 32).is_ok());
+    assert!(icon::of_program(br"C:\absent\rien.exe", 32).is_err());
     assert!(shell::open_path(b"C:\\a\0b").is_err());
     for bad in ["file:///C:/Windows", "calc.exe", "ms-settings:", "HTTPS"] {
         assert!(shell::open_url(bad).is_err(), "{bad}");
@@ -154,4 +154,118 @@ fn private_folder_is_closed_to_others() {
         assert_eq!(text.matches(":(").count(), 2, "{text}");
         assert!(text.contains("SYSTEM") && !text.contains("Everyone") && !text.contains("BUILTIN"));
     }
+}
+
+#[test]
+fn a_fake_server_does_not_get_the_identity_of_the_client() {
+    use std::io::{Read, Write};
+    use volt_platform_windows::pipe::Pipe;
+
+    let name = format!("volt-essai-{}", std::process::id());
+    let (tell_connected, connected) = mpsc::channel();
+    let (tell_result, result) = mpsc::channel();
+    let mut server = Pipe::listen(&name, true).unwrap();
+    let mut second = Pipe::listen(&name, false).unwrap();
+    let thread = std::thread::spawn(move || {
+        server.accept().unwrap();
+        connected.recv().unwrap();
+        // Le client est connecté et n'a encore rien écrit.
+        tell_result.send(server.impersonate().is_ok()).unwrap();
+        // Témoin : après une écriture, un vrai service prend bien son identité.
+        second.accept().unwrap();
+        second.read_exact(&mut [0]).unwrap();
+        second.impersonate().is_ok()
+    });
+    let refused = Pipe::connect(&name, |_| {
+        tell_connected.send(()).unwrap();
+        assert!(
+            !result.recv().unwrap(),
+            "identité transmise dès l'ouverture"
+        );
+        false
+    });
+    assert!(refused.is_err());
+    let mut client = Pipe::connect(&name, |pid| pid == std::process::id()).unwrap();
+    client.write_all(&[1]).unwrap();
+    assert!(thread.join().unwrap());
+}
+
+#[test]
+fn icons_come_from_types_and_programs() {
+    use volt_platform_windows::{com::Com, icon};
+
+    let _com = Com::init().unwrap();
+    let drawn = |i: icon::Icon| {
+        assert_eq!(i.rgba.len(), (i.size * i.size * 4) as usize);
+        i.rgba.iter().any(|b| *b != 0)
+    };
+    for extension in ["txt", "lnk", "url", "", "extension-inconnue"] {
+        assert!(drawn(icon::of_type(extension).unwrap()), "{extension}");
+    }
+    assert!(drawn(icon::of_folder().unwrap()));
+    assert_ne!(
+        icon::of_folder().unwrap().rgba,
+        icon::of_type("txt").unwrap().rgba
+    );
+    assert!(drawn(
+        icon::of_program(br"C:\Windows\explorer.exe", 56).unwrap()
+    ));
+    assert!(icon::of_program(br"C:\Windows", 56).is_err());
+    assert!(icon::of_program(br"C:\absent.exe", 56).is_err());
+}
+
+/// Lancé explicitement en CI : demande des droits d'administrateur.
+#[test]
+#[ignore = "crée et monte un disque virtuel"]
+fn a_drive_that_comes_and_goes_is_followed() {
+    use volt_platform_windows::drives::{self, Event, Watch};
+    use volt_platform_windows::volumes;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let disk = tmp.path().join("essai.vhd");
+    let script = tmp.path().join("ordres.txt");
+    let diskpart = |orders: &str| {
+        let text = orders.replace("DISQUE", &format!("vdisk file=\"{}\"", disk.display()));
+        std::fs::write(&script, text).unwrap();
+        let out = std::process::Command::new("diskpart")
+            .arg("/s")
+            .arg(&script)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "{text}");
+    };
+    diskpart("create DISQUE maximum=64 type=expandable");
+
+    let (tx, changed) = mpsc::channel();
+    volumes::on_change(move || {
+        let _ = tx.send(());
+    })
+    .unwrap();
+    let limit = Duration::from_secs(30);
+    let root = std::path::Path::new(r"V:\");
+    diskpart(
+        "select DISQUE\nattach vdisk\ncreate partition primary\nformat fs=ntfs quick\nassign letter=V",
+    );
+    changed.recv_timeout(limit).expect("arrivée non signalée");
+    assert!(drives::local().iter().any(|d| d == root));
+
+    let (tx, events) = mpsc::channel();
+    let watcher = drives::watch(root, Watch::Names, move |e| {
+        let _ = tx.send(e);
+    })
+    .unwrap();
+    std::fs::write(root.join("a.txt"), "").unwrap();
+    assert!(matches!(
+        events.recv_timeout(limit).unwrap(),
+        Event::Changes(_)
+    ));
+    while changed.try_recv().is_ok() {}
+    diskpart("select DISQUE\ndetach vdisk");
+    while let Event::Changes(_) | Event::Overflow =
+        events.recv_timeout(limit).expect("départ non signalé")
+    {}
+    changed.recv_timeout(limit).expect("départ non annoncé");
+    assert!(!drives::local().iter().any(|d| d == root));
+    drop(watcher);
 }

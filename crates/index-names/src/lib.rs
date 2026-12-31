@@ -16,6 +16,7 @@ pub use search::Hit;
 pub use store::LoadError;
 
 use hashbrown::HashTable;
+use std::collections::HashMap;
 use xxhash_rust::xxh3::xxh3_64_with_seed;
 
 pub(crate) const NONE: u32 = u32::MAX;
@@ -47,6 +48,14 @@ pub struct NameIndex {
     /// (parent, nom) → entrée, pour appliquer les modifications du disque.
     lookup: HashTable<u32>,
     live: usize,
+}
+
+/// Agrandit par huitièmes. Par défaut, un `Vec` double : un seul fichier créé après
+/// le chargement d'un gros index en doublerait la mémoire.
+fn make_room<T>(v: &mut Vec<T>, extra: usize) {
+    if v.capacity() - v.len() < extra {
+        v.reserve_exact(extra.max(v.len() / 8).max(1024));
+    }
 }
 
 fn hash(parent: u32, name: &[u8]) -> u64 {
@@ -92,6 +101,8 @@ impl NameIndex {
         }
         let id = self.entry_parent.len() as u32;
         let record = self.push_record(name, id)?;
+        make_room(&mut self.entry_record, 1);
+        make_room(&mut self.entry_parent, 1);
         self.entry_record.push(record);
         self.entry_parent
             .push(parent | if dir { DIR_BIT } else { 0 });
@@ -113,6 +124,34 @@ impl NameIndex {
         at
     }
 
+    /// Noms des disques connus.
+    pub fn roots(&self) -> Vec<Vec<u8>> {
+        let is_root = |(_, parent): &(usize, &u32)| **parent & !DIR_BIT == ROOT;
+        let roots = self.entry_parent.iter().enumerate().filter(is_root);
+        roots
+            .filter_map(|(at, _)| self.name(at as Id).map(<[u8]>::to_vec))
+            .collect()
+    }
+
+    /// Recopie au plus `at_most` entrées de `other`, à la suite de celles déjà copiées
+    /// dans `copied`, vide au départ. `true` s'il en reste. `other` doit venir d'un
+    /// parcours : chaque parent y précède son contenu.
+    pub fn copy_from(
+        &mut self,
+        other: &Self,
+        copied: &mut Vec<Id>,
+        at_most: usize,
+    ) -> Result<bool, IndexFull> {
+        let end = other.entry_parent.len().min(copied.len() + at_most);
+        for id in copied.len()..end {
+            let parent = other.parent_raw(id as Id);
+            let parent = copied.get(parent as usize).copied();
+            let name = other.original_name(other.entry_record[id]);
+            copied.push(self.insert(parent, name, other.is_dir(id as Id))?);
+        }
+        Ok(end < other.entry_parent.len())
+    }
+
     /// Retire une entrée. Le contenu d'un dossier retiré devient introuvable.
     pub fn remove(&mut self, id: Id) {
         if !self.exists(id) {
@@ -122,6 +161,82 @@ impl NameIndex {
         let record = std::mem::replace(&mut self.entry_record[id as usize], NONE);
         self.record_entry[record as usize] = NONE;
         self.live -= 1;
+    }
+
+    /// Retire une entrée et tout ce qu'elle contient. Demande un parcours de l'index
+    /// si c'est un dossier qui n'est pas vide.
+    pub fn remove_tree(&mut self, id: Id) {
+        for inside in self.inside(id) {
+            self.remove(inside);
+        }
+        self.remove(id);
+    }
+
+    /// Tout ce qui se trouve sous `id`, à toute profondeur.
+    fn inside(&self, id: Id) -> Vec<Id> {
+        let is_child =
+            |(at, parent): (usize, &u32)| parent & !DIR_BIT == id && self.entry_record[at] != NONE;
+        if !self.is_dir(id) || !self.entry_parent.iter().enumerate().any(is_child) {
+            return Vec::new();
+        }
+        // Chaque entrée n'est classée qu'une fois : remonter s'arrête à la première
+        // déjà connue.
+        #[derive(Clone, Copy, PartialEq)]
+        enum Place {
+            Unknown,
+            Inside,
+            Outside,
+        }
+        let mut places = vec![Place::Unknown; self.entry_parent.len()];
+        places[id as usize] = Place::Inside;
+        let mut chain = Vec::new();
+        let mut out = Vec::new();
+        for entry in 0..self.entry_parent.len() as u32 {
+            let mut at = entry;
+            let place = loop {
+                if at == ROOT || chain.len() >= MAX_DEPTH {
+                    break Place::Outside;
+                }
+                match places[at as usize] {
+                    Place::Unknown => {
+                        chain.push(at);
+                        at = self.parent_raw(at);
+                    }
+                    known => break known,
+                }
+            };
+            for at in chain.drain(..) {
+                places[at as usize] = place;
+                if place == Place::Inside && self.exists(at) {
+                    out.push(at);
+                }
+            }
+        }
+        out
+    }
+
+    /// Contenu direct de chacun de ces dossiers : nom, et vrai si c'est un dossier.
+    /// Ceux qui sont inconnus de l'index sont absents du résultat.
+    pub fn contents(&self, dirs: &[&[u8]]) -> HashMap<Vec<u8>, HashMap<Vec<u8>, bool>> {
+        let ids: HashMap<Id, &[u8]> = dirs
+            .iter()
+            .filter_map(|path| Some((self.find_path(path)?, *path)))
+            .filter(|(id, _)| self.is_dir(*id))
+            .collect();
+        let mut out: HashMap<_, HashMap<_, _>> = ids
+            .values()
+            .map(|path| (path.to_vec(), HashMap::new()))
+            .collect();
+        for (at, parent) in self.entry_parent.iter().enumerate() {
+            let at = at as Id;
+            if let Some(path) = ids.get(&(parent & !DIR_BIT))
+                && let Some(name) = self.name(at)
+                && let Some(inside) = out.get_mut(*path)
+            {
+                inside.insert(name.to_vec(), self.is_dir(at));
+            }
+        }
+        out
     }
 
     /// Renomme ou déplace une entrée, avec tout son contenu s'il s'agit d'un
@@ -304,6 +419,15 @@ impl NameIndex {
             || self.original.len() + name.len() > limit
         {
             return Err(IndexFull);
+        }
+        make_room(&mut self.folded, folded.len() + 1);
+        make_room(&mut self.original, name.len());
+        for v in [
+            &mut self.folded_at,
+            &mut self.original_at,
+            &mut self.record_entry,
+        ] {
+            make_room(v, 1);
         }
         let record = self.record_entry.len() as u32;
         self.folded_at.push(self.folded.len() as u32);

@@ -1,10 +1,11 @@
-//! Canal nommé entre Volt et son service, avec délai sur chaque opération.
+//! Canal nommé entre Volt et son service, avec délai sur chaque opération et sur
+//! toute la connexion.
 
 use crate::handle::Handle;
 use crate::{Error, Result, wide};
 use std::io;
 use std::marker::PhantomData;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
     ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, HLOCAL, LocalFree, WAIT_OBJECT_0,
 };
@@ -14,8 +15,8 @@ use windows::Win32::Security::Authorization::{
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, RevertToSelf, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES,
-    FILE_SHARE_NONE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IMPERSONATION,
-    SECURITY_SQOS_PRESENT, WriteFile,
+    FILE_SHARE_NONE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_CONTEXT_TRACKING,
+    SECURITY_IMPERSONATION, SECURITY_SQOS_PRESENT, WriteFile,
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::{
@@ -48,6 +49,8 @@ pub struct Pipe {
     handle: Handle,
     event: Handle,
     timeout: Duration,
+    /// Fin de la connexion, quelle que soit l'activité.
+    deadline: Option<Instant>,
 }
 
 fn path(name: &str) -> Result<Vec<u16>> {
@@ -62,7 +65,14 @@ impl Pipe {
             handle,
             event,
             timeout,
+            deadline: None,
         })
+    }
+
+    /// Borne la durée totale : un client qui lit au compte-gouttes ne garde pas la
+    /// connexion indéfiniment.
+    pub fn finish_within(&mut self, limit: Duration) {
+        self.deadline = Some(Instant::now() + limit);
     }
 
     /// Crée une instance côté service. `first` exige d'être le tout premier : un
@@ -123,8 +133,9 @@ impl Pipe {
     }
 
     /// Se connecte au canal, mais n'y écrit rien tant que `server_is` n'a pas
-    /// reconnu le processus serveur : avant la première écriture, un faux serveur ne
-    /// peut pas prendre l'identité du client.
+    /// reconnu le processus serveur. Avant la première écriture, un faux serveur ne
+    /// peut pas prendre l'identité du client, grâce au suivi dynamique : sans lui,
+    /// cette identité serait transmise dès l'ouverture.
     pub fn connect(name: &str, server_is: impl Fn(u32) -> bool) -> Result<Self> {
         let name = path(name)?;
         let mut pid = 0;
@@ -136,7 +147,10 @@ impl Pipe {
                 FILE_SHARE_NONE,
                 None,
                 OPEN_EXISTING,
-                FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION,
+                FILE_FLAG_OVERLAPPED
+                    | SECURITY_SQOS_PRESENT
+                    | SECURITY_IMPERSONATION
+                    | SECURITY_CONTEXT_TRACKING,
                 None,
             )?);
             GetNamedPipeServerProcessId(handle.0, &mut pid)?;
@@ -172,6 +186,10 @@ impl Pipe {
             return Err(system_error(&e));
         }
         let mut done = 0;
+        let left = self
+            .deadline
+            .map(|d| d.saturating_duration_since(Instant::now()));
+        let limit = limit.into_iter().chain(left).min();
         let limit = limit.map_or(INFINITE, |d| d.as_millis() as u32);
         // SAFETY: `overlapped` et le tampon de l'appelant restent en vie ici : dans
         // tous les cas la fin réelle de l'opération est attendue avant de sortir.

@@ -1,15 +1,16 @@
-//! Fil de travail : applis, recherche, icônes et exécution des actions.
+//! Fils de travail. Celui de la recherche ne fait rien qui puisse le bloquer : les
+//! icônes, la liste des applis, les lancements et le contenu ont chacun le leur.
 
 use crate::content::Content;
 use crate::names::Names;
 use crate::storage::Storage;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use volt::engine::{Action, FILE_CANDIDATES, FileHit, Item, Passage, Sources};
+use volt::engine::{Action, FILE_CANDIDATES, FileHit, IconKey, Item, Passage, Sources};
 use volt_core::apps::App;
 use volt_core::config::Config;
 use volt_core::lang::Texts;
@@ -30,19 +31,25 @@ pub enum Request {
     Run(Action),
     /// Réglages modifiés, à enregistrer et à appliquer.
     Configure(Box<Config>, &'static Texts),
+    /// Relire les disques : le service NTFS vient de changer.
+    Reread,
+    /// Réponses des autres fils de travail.
+    Apps(Vec<App>),
+    Passages(u64, Vec<Passage>),
+    Used(String),
 }
 
 pub enum Reply {
-    /// Résultats d'une frappe. Une seconde réponse complète la première avec les
-    /// passages trouvés dans les documents.
+    /// Résultats d'une frappe. D'autres réponses peuvent compléter la première, avec
+    /// `refined`.
     Results {
         n: u64,
         items: Vec<Item>,
         icons: Vec<Option<Arc<Icon>>>,
         refined: bool,
     },
-    /// Icône de la ligne indiquée, pour la recherche indiquée.
-    Icon(u64, usize, Arc<Icon>),
+    /// Icône manquante d'un ou plusieurs résultats de la recherche indiquée.
+    Icon(u64, IconKey, Arc<Icon>),
     Failed(String),
 }
 
@@ -60,6 +67,26 @@ impl Latest {
     }
 }
 
+type Answer = Arc<dyn Fn(Reply) + Send + Sync>;
+
+/// Icônes déjà lues. `None` pour celles que Windows n'a pas pu donner.
+#[derive(Clone, Default)]
+struct Icons(Arc<Mutex<KnownIcons>>);
+
+type KnownIcons = HashMap<IconKey, Option<Arc<Icon>>>;
+
+impl Icons {
+    fn lock(&self) -> MutexGuard<'_, KnownIcons> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Travail qui passe par le shell de Windows, parfois lent.
+enum Errand {
+    Apps,
+    Icons(u64, Vec<IconKey>),
+}
+
 pub fn folders(config: &Config) -> Vec<PathBuf> {
     config.content_folders.iter().map(PathBuf::from).collect()
 }
@@ -69,86 +96,161 @@ pub fn start(
     config: Config,
     texts: &'static Texts,
     latest: Latest,
-    reply: impl Fn(Reply) + Send + 'static,
+    reply: impl Fn(Reply) + Send + Sync + 'static,
 ) -> std::io::Result<Sender<Request>> {
+    let reply: Answer = Arc::new(reply);
     let names = Names::start(storage.names_index())?;
-    let content = Content::start(
-        storage.content_index(),
-        storage.extractor(),
-        folders(&config),
-    )?;
+    let content = storage
+        .content_index()
+        .map(|index| {
+            let data = storage.data().to_owned();
+            Content::start(data, index, storage.extractor(), folders(&config))
+        })
+        .transpose()?;
     let (tx, rx) = channel();
-    std::thread::Builder::new()
-        .name("volt-worker".into())
-        .spawn(move || {
+    let icons = Icons::default();
+    let shell = {
+        let (icons, latest) = (icons.clone(), latest.clone());
+        let (reply, answers) = (reply.clone(), tx.clone());
+        thread("volt-shell", move |errands| {
             let _com = match Com::init() {
                 Ok(com) => com,
                 Err(e) => return reply(Reply::Failed(e.message())),
             };
-            let usage = storage.usage();
-            let mut worker = Worker {
-                storage,
-                config,
-                texts,
-                latest,
-                reply,
-                usage,
-                names,
-                content,
-                apps: Vec::new(),
-                apps_read: None,
-                icons: HashMap::new(),
-            };
+            for errand in errands {
+                match errand {
+                    Errand::Apps => match apps::list() {
+                        Ok(list) => {
+                            // Une icône absente peut être apparue depuis.
+                            icons.lock().retain(|_, icon| icon.is_some());
+                            let _ = answers.send(Request::Apps(list));
+                        }
+                        Err(e) => reply(Reply::Failed(e.message())),
+                    },
+                    Errand::Icons(n, keys) => {
+                        load_icons(&icons, keys, &|| latest.is(n), &|key, icon| {
+                            reply(Reply::Icon(n, key, icon))
+                        });
+                    }
+                }
+            }
+        })?
+    };
+    let passages = {
+        let (content, latest, answers) = (content.clone(), latest.clone(), tx.clone());
+        thread("volt-passages", move |queries: Receiver<(u64, String)>| {
+            for (n, text) in queries {
+                if let Some(content) = content.as_ref().filter(|_| latest.is(n)) {
+                    let found = content.search(&text);
+                    if !found.is_empty() {
+                        let _ = answers.send(Request::Passages(n, found));
+                    }
+                }
+            }
+        })?
+    };
+    let usage = storage.usage();
+    let mut worker = Worker {
+        storage,
+        config,
+        texts,
+        latest,
+        reply,
+        usage,
+        names,
+        content,
+        apps: Vec::new(),
+        apps_asked: None,
+        icons,
+        shell,
+        passages,
+        last: (0, String::new(), Vec::new()),
+        requests: tx.clone(),
+    };
+    std::thread::Builder::new()
+        .name("volt-worker".into())
+        .spawn(move || {
             worker.refresh_apps();
-            worker.serve(rx);
+            for request in rx {
+                worker.serve(request);
+            }
         })?;
     Ok(tx)
 }
 
-struct Worker<F> {
+/// Fil qui traite, dans l'ordre, ce qu'il reçoit.
+fn thread<T: Send + 'static>(
+    name: &str,
+    run: impl FnOnce(Receiver<T>) + Send + 'static,
+) -> std::io::Result<Sender<T>> {
+    let (tx, rx) = channel();
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || run(rx))?;
+    Ok(tx)
+}
+
+struct Worker {
     storage: Storage,
     config: Config,
     texts: &'static Texts,
     latest: Latest,
-    reply: F,
+    reply: Answer,
     usage: Usage,
     names: Names,
-    content: Content,
+    /// Absent si le dossier de Volt ne peut pas être protégé.
+    content: Option<Content>,
     apps: Vec<App>,
-    apps_read: Option<Instant>,
-    icons: HashMap<String, Arc<Icon>>,
+    apps_asked: Option<Instant>,
+    icons: Icons,
+    shell: Sender<Errand>,
+    passages: Sender<(u64, String)>,
+    /// Dernière recherche faite, et ses fichiers.
+    last: (u64, String, Vec<FileHit>),
+    requests: Sender<Request>,
 }
 
-impl<F: Fn(Reply)> Worker<F> {
-    fn serve(&mut self, requests: Receiver<Request>) {
-        for request in requests {
-            match request {
-                Request::Opened => {
-                    if self.apps_read.is_none_or(|t| t.elapsed() > APPS_MAX_AGE) {
-                        self.refresh_apps();
-                    }
+impl Worker {
+    fn serve(&mut self, request: Request) {
+        match request {
+            Request::Opened => self.refresh_apps(),
+            Request::Search(n, text) if self.latest.is(n) => self.search(n, text),
+            Request::Search(..) => {}
+            Request::Run(action) => self.run(action),
+            Request::Configure(config, texts) => self.configure(*config, texts),
+            Request::Reread => self.names.reread(),
+            Request::Apps(list) => {
+                if list != self.apps {
+                    self.apps = list;
+                    self.refine(self.last.0, &[]);
                 }
-                Request::Search(n, text) if self.latest.is(n) => self.search(n, &text),
-                Request::Search(..) => {}
-                Request::Run(action) => self.run(&action),
-                Request::Configure(config, texts) => self.configure(*config, texts),
+            }
+            Request::Passages(n, passages) => self.refine(n, &passages),
+            Request::Used(id) => {
+                self.usage.record(&id, now());
+                if let Err(e) = self.storage.save_usage(&self.usage) {
+                    (self.reply)(Reply::Failed(e.to_string()));
+                }
             }
         }
     }
 
     fn refresh_apps(&mut self) {
-        match apps::list() {
-            Ok(list) => {
-                self.apps = list;
-                self.apps_read = Some(Instant::now());
-            }
-            Err(e) => (self.reply)(Reply::Failed(e.message())),
+        if self.apps_asked.is_none_or(|t| t.elapsed() > APPS_MAX_AGE) {
+            self.apps_asked = Some(Instant::now());
+            let _ = self.shell.send(Errand::Apps);
         }
     }
 
     fn configure(&mut self, config: Config, texts: &'static Texts) {
-        if config.content_folders != self.config.content_folders {
-            self.content.set_folders(folders(&config));
+        match &self.content {
+            Some(content) if config.content_folders != self.config.content_folders => {
+                content.set_folders(folders(&config));
+            }
+            None if !config.content_folders.is_empty() => {
+                (self.reply)(Reply::Failed(texts.unprotected.into()));
+            }
+            _ => {}
         }
         let startup = config.start_with_windows != self.config.start_with_windows;
         let saved = self.storage.save_config(&config).map_err(|e| e.to_string());
@@ -164,43 +266,29 @@ impl<F: Fn(Reply)> Worker<F> {
         self.texts = texts;
     }
 
-    fn search(&mut self, n: u64, text: &str) {
+    fn search(&mut self, n: u64, text: String) {
         let latest = self.latest.clone();
-        let Some(files) = self.names.search(text, FILE_CANDIDATES, &|| !latest.is(n)) else {
+        let Some(files) = self.names.search(&text, FILE_CANDIDATES, &|| !latest.is(n)) else {
             return;
         };
-        let mut items = self.items(text, &files, &[]);
-        self.answer(n, &items, false);
-        if text.trim().chars().count() >= MIN_CONTENT_QUERY && self.latest.is(n) {
-            let passages = self.content.search(text);
-            if !passages.is_empty() {
-                items = self.items(text, &files, &passages);
-                self.answer(n, &items, true);
-            }
-        }
-        // Les résultats sont déjà affichés ; les icônes manquantes arrivent ensuite.
-        for (row, item) in items.iter().enumerate() {
-            if !self.latest.is(n) {
-                return;
-            }
-            if let Some(key) = icon_key(&item.action)
-                && !self.icons.contains_key(&key)
-                && let Ok(icon) = load_icon(&item.action)
-            {
-                let icon = Arc::new(icon);
-                if self.icons.len() >= MAX_ICONS {
-                    self.icons.clear();
-                }
-                self.icons.insert(key, icon.clone());
-                (self.reply)(Reply::Icon(n, row, icon));
-            } else if let Some(icon) = icon_key(&item.action).and_then(|k| self.icons.get(&k)) {
-                (self.reply)(Reply::Icon(n, row, icon.clone()));
-            }
+        self.last = (n, text, files);
+        self.answer(&[], false);
+        let text = &self.last.1;
+        if text.trim().chars().count() >= MIN_CONTENT_QUERY {
+            let _ = self.passages.send((n, text.clone()));
         }
     }
 
-    fn items(&self, text: &str, files: &[FileHit], passages: &[Passage]) -> Vec<Item> {
-        Sources {
+    /// Complète la dernière réponse, si c'est encore celle qui est affichée.
+    fn refine(&self, n: u64, passages: &[Passage]) {
+        if self.last.0 == n && self.latest.is(n) {
+            self.answer(passages, true);
+        }
+    }
+
+    fn answer(&self, passages: &[Passage], refined: bool) {
+        let (n, text, files) = &self.last;
+        let items = Sources {
             apps: &self.apps,
             config: &self.config,
             usage: &self.usage,
@@ -209,56 +297,88 @@ impl<F: Fn(Reply)> Worker<F> {
             texts: self.texts,
             now: now(),
         }
-        .results(text)
-    }
-
-    fn answer(&self, n: u64, items: &[Item], refined: bool) {
-        let icons = items
-            .iter()
-            .map(|i| icon_key(&i.action).and_then(|k| self.icons.get(&k).cloned()))
-            .collect();
+        .results(text);
+        let mut missing = Vec::new();
+        let icons = {
+            let known = self.icons.lock();
+            items
+                .iter()
+                .map(|item| {
+                    let key = item.icon.as_ref()?;
+                    known.get(key).cloned().unwrap_or_else(|| {
+                        if !missing.contains(key) {
+                            missing.push(key.clone());
+                        }
+                        None
+                    })
+                })
+                .collect()
+        };
         (self.reply)(Reply::Results {
-            n,
-            items: items.to_vec(),
+            n: *n,
+            items,
             icons,
             refined,
         });
+        // Les résultats sont déjà affichés ; les icônes manquantes arrivent ensuite.
+        if !missing.is_empty() {
+            let _ = self.shell.send(Errand::Icons(*n, missing));
+        }
     }
 
-    fn run(&mut self, action: &Action) {
-        if let Err(e) = execute(action) {
-            return (self.reply)(Reply::Failed(e.message()));
-        }
-        if let Some(id) = action.usage_id() {
-            self.usage.record(&id, now());
-            if let Err(e) = self.storage.save_usage(&self.usage) {
-                (self.reply)(Reply::Failed(e.to_string()));
+    /// Exécute l'action sur son propre fil : une appli lente à démarrer ne retarde
+    /// pas la recherche suivante.
+    fn run(&self, action: Action) {
+        let (reply, requests) = (self.reply.clone(), self.requests.clone());
+        let work = move || match Com::init().and_then(|_com| execute(&action)) {
+            Ok(()) => {
+                if let Some(id) = action.usage_id() {
+                    let _ = requests.send(Request::Used(id));
+                }
             }
+            Err(e) => reply(Reply::Failed(e.message())),
+        };
+        if let Err(e) = std::thread::Builder::new()
+            .name("volt-launch".into())
+            .spawn(work)
+        {
+            (self.reply)(Reply::Failed(e.to_string()));
         }
     }
 }
 
-/// Les fichiers d'un même type partagent une icône, sauf ceux qui portent la leur.
-fn icon_key(action: &Action) -> Option<String> {
-    match action {
-        Action::Launch(app) => Some(format!("app:{}", app.id)),
-        Action::Open(path) => {
-            let path = String::from_utf8_lossy(path).to_lowercase();
-            let name = path.rsplit('\\').next().unwrap_or(&path);
-            Some(match name.rsplit_once('.') {
-                Some((_, "exe" | "lnk" | "ico" | "url" | "cur")) | None => format!("path:{path}"),
-                Some((_, ext)) => format!("ext:{ext}"),
-            })
+fn load_icons(
+    icons: &Icons,
+    keys: Vec<IconKey>,
+    go_on: &dyn Fn() -> bool,
+    found: &dyn Fn(IconKey, Arc<Icon>),
+) {
+    for key in keys {
+        if !go_on() {
+            return;
         }
-        _ => None,
+        let known = icons.lock().get(&key).cloned();
+        let icon = known.unwrap_or_else(|| {
+            let icon = load_icon(&key).ok().map(Arc::new);
+            let mut icons = icons.lock();
+            if icons.len() >= MAX_ICONS {
+                icons.clear();
+            }
+            icons.insert(key.clone(), icon.clone());
+            icon
+        });
+        if let Some(icon) = icon {
+            found(key, icon);
+        }
     }
 }
 
-fn load_icon(action: &Action) -> Result<Icon> {
-    match action {
-        Action::Launch(app) => apps::icon(app, ICON_SIZE),
-        Action::Open(path) => icon::of_path(path, ICON_SIZE),
-        _ => Err(volt_platform_windows::Error::empty()),
+fn load_icon(key: &IconKey) -> Result<Icon> {
+    match key {
+        IconKey::App(app) => apps::icon(app, ICON_SIZE),
+        IconKey::Program(path) => icon::of_program(path, ICON_SIZE),
+        IconKey::Type(extension) => icon::of_type(extension),
+        IconKey::Folder => icon::of_folder(),
     }
 }
 

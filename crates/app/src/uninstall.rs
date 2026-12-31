@@ -21,15 +21,16 @@ pub fn quit() -> Result<(), Box<dyn Error>> {
 pub fn run() -> Result<(), Box<dyn Error>> {
     quit()?;
     let storage = Storage::open()?;
-    let removed = [
-        system::set_start_with_windows(false),
-        sandbox::remove_profile(),
-    ];
+    // D'abord ce que l'utilisateur peut refuser : rien d'autre n'a alors changé.
     if service::is_installed() {
         let _com = Com::init()?;
         service::change(&storage.service(), false)
             .map_err(|e| format!("{} {e}", texts_for(&storage.config()).service_kept))?;
     }
+    let removed = [
+        system::set_start_with_windows(false),
+        sandbox::remove_profile(),
+    ];
     for result in removed {
         result?;
     }

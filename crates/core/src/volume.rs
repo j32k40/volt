@@ -1,7 +1,10 @@
 //! Protocole du service d'indexation NTFS, sur un canal nommé.
 //!
 //! Le service ne sait répondre qu'à deux questions, toutes deux en lecture : la
-//! liste des noms d'un disque, et les noms changés depuis une position du journal.
+//! liste des noms d'un disque, et les dossiers dont le contenu a changé depuis une
+//! position du journal. Cette seconde réponse ne contient que des numéros : le
+//! journal garde des noms effacés ou déplacés, que le client n'a peut-être jamais
+//! eu le droit de voir.
 //! Un message est précédé de sa longueur (u32), vérifiée avant toute allocation.
 
 use std::io::{self, Read, Write};
@@ -41,17 +44,12 @@ pub struct Node {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Moved {
-    Added(Vec<u8>),
-    Removed(Vec<u8>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
     /// Racine du disque : le parent des premiers `Node`.
     Root(u64),
     Nodes(Vec<Node>),
-    Moved(Vec<Moved>),
+    /// Numéros de dossiers, que Volt relit avec les droits de l'utilisateur.
+    Folders(Vec<u64>),
     End(Position),
     /// Impossible de répondre : disque absent, pas en NTFS, ou journal trop
     /// ancien. Volt parcourt alors le disque lui-même.
@@ -188,16 +186,9 @@ impl Reply {
                     put_text(&mut b, &n.name)?;
                 }
             }
-            Self::Moved(list) => {
+            Self::Folders(ids) => {
                 b.push(3);
-                for m in list {
-                    let (tag, path) = match m {
-                        Moved::Added(p) => (1, p),
-                        Moved::Removed(p) => (2, p),
-                    };
-                    b.push(tag);
-                    put_text(&mut b, path)?;
-                }
+                b.extend(ids.iter().flat_map(|id| id.to_le_bytes()));
             }
             Self::End(p) => {
                 b.push(4);
@@ -227,15 +218,11 @@ impl Reply {
                 Self::Nodes(nodes)
             }
             3 => {
-                let mut list = Vec::new();
+                let mut ids = Vec::new();
                 while !c.0.is_empty() {
-                    list.push(match c.u8()? {
-                        1 => Moved::Added(c.text()?),
-                        2 => Moved::Removed(c.text()?),
-                        _ => return Err(refuse("changement inconnu")),
-                    });
+                    ids.push(c.u64()?);
                 }
-                Self::Moved(list)
+                Self::Folders(ids)
             }
             4 => Self::End(Position {
                 journal: c.u64()?,
@@ -310,10 +297,7 @@ mod tests {
         for r in [
             Reply::Root(5),
             Reply::Nodes(vec![node.clone(), node]),
-            Reply::Moved(vec![
-                Moved::Added(b"C:\\a".to_vec()),
-                Moved::Removed(b"C:\\b".to_vec()),
-            ]),
+            Reply::Folders(vec![5, u64::MAX]),
             Reply::End(AT),
             Reply::Unavailable,
         ] {

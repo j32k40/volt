@@ -32,6 +32,9 @@ fn main() {
         "hang" => loop {
             std::thread::sleep(Duration::from_secs(1));
         },
+        "burn" => loop {
+            std::hint::spin_loop();
+        },
         "crash" => std::process::abort(),
         other => panic!("ordre inconnu : {other}"),
     };

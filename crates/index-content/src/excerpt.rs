@@ -31,15 +31,27 @@ pub fn around(text: &str, words: &[String]) -> Option<String> {
 }
 
 fn find_word(text: &str, words: &[String]) -> Option<usize> {
+    // Replier un mot alloue de la mémoire : la plupart sont écartés avant, sur leur
+    // première lettre, quand elle est sans accent des deux côtés.
+    let firsts: Vec<char> = words.iter().filter_map(|w| w.chars().next()).collect();
+    let may_match = |c: char| {
+        !c.is_ascii()
+            || firsts
+                .iter()
+                .any(|f| !f.is_ascii() || *f == c.to_ascii_lowercase())
+    };
     let mut start = None;
     // L'espace ajouté clôt le dernier mot.
     for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
         match (c.is_alphanumeric(), start) {
             (true, None) => start = Some(i),
             (false, Some(from)) => {
-                let word = fold(&text[from..i]);
-                if words.iter().any(|w| word.starts_with(w.as_str())) {
-                    return Some(from);
+                let word = &text[from..i];
+                if word.chars().next().is_some_and(may_match) {
+                    let word = fold(word);
+                    if words.iter().any(|w| word.starts_with(w.as_str())) {
+                        return Some(from);
+                    }
                 }
                 start = None;
             }

@@ -144,10 +144,26 @@ fn wait_for_path(bar: Window, hotkey: Hotkey, query: &str, expected: &Path, limi
         }
         assert!(
             start.elapsed() < limit,
-            "« {query} » introuvable, copié : {got:?}"
+            "« {query} » introuvable, copié : {got:?}\n{}",
+            data_files(expected)
         );
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// Pour comprendre un échec : fichiers de Volt, avec leur taille et leur âge.
+fn data_files(beside: &Path) -> String {
+    let mut out = String::new();
+    for dir in beside.ancestors().map(|d| d.join("data")) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if let Ok(meta) = entry.metadata() {
+                let age = meta.modified().ok().and_then(|t| t.elapsed().ok());
+                let name = entry.file_name();
+                out += &format!("{name:?} : {} octets, il y a {age:?}\n", meta.len());
+            }
+        }
+    }
+    out
 }
 
 fn docx(text: &str) -> Vec<u8> {
@@ -178,7 +194,7 @@ fn the_real_app_from_end_to_end() {
     save(bar, "2-accents");
     close(bar);
 
-    measure_opening(bar, hotkey);
+    measure_opening(bar, hotkey, "pendant l'indexation");
 
     ask(bar, hotkey, "redemarrer");
     testing::press(VK_RETURN).unwrap();
@@ -248,6 +264,13 @@ fn the_real_app_from_end_to_end() {
     });
     close_notepad();
 
+    // Au repos, une fois tous les disques lus.
+    wait("index des noms", Duration::from_secs(300), || {
+        volt.dir.join("data/names.idx").exists().then_some(())
+    });
+    std::thread::sleep(Duration::from_secs(5));
+    measure_opening(bar, hotkey, "au repos");
+
     // Réglages, ouverts au clavier.
     ask(bar, hotkey, "x");
     testing::press_hotkey(Hotkey::parse("Ctrl+K").unwrap()).unwrap();
@@ -258,9 +281,9 @@ fn the_real_app_from_end_to_end() {
     save(settings, "7-reglages");
 }
 
-fn measure_opening(bar: Window, hotkey: Hotkey) {
+fn measure_opening(bar: Window, hotkey: Hotkey, when: &str) {
     let mut times = Vec::new();
-    for _ in 0..40 {
+    for _ in 0..100 {
         std::thread::sleep(Duration::from_millis(60));
         let start = Instant::now();
         testing::press_hotkey(hotkey).unwrap();
@@ -271,12 +294,13 @@ fn measure_opening(bar: Window, hotkey: Hotkey) {
         close(bar);
     }
     times.sort();
-    let ms = |i: usize| times[i].as_secs_f64() * 1e3;
+    // Rang d'un centile : 95 mesures sur 100 sont inférieures ou égales au p95.
+    let ms = |rank: usize| times[rank - 1].as_secs_f64() * 1e3;
     println!(
-        "MESURE raccourci → barre visible : p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms ({} mesures)",
-        ms(20),
-        ms(38),
-        ms(39),
+        "MESURE raccourci → barre visible, {when} : p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms ({} mesures)",
+        ms(50),
+        ms(95),
+        ms(100),
         times.len()
     );
 }

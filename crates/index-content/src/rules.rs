@@ -87,6 +87,7 @@ const SKIPPED_FOLDERS: &[&str] = &[
     ".svn",
     ".venv",
     "__pycache__",
+    "appdata",
     "node_modules",
     "system volume information",
 ];
@@ -132,6 +133,37 @@ fn is_secret(name: &str) -> bool {
         || name.ends_with(".env")
         // id_rsa, id_ed25519, id_rsa.bak…
         || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].iter().any(|k| name.starts_with(k))
+        || is_vault_export(name, ext)
+}
+
+/// Export d'un gestionnaire de mots de passe : « Chrome Passwords.csv »,
+/// « bitwarden_export_20260101.json », « mots de passe.txt »…
+fn is_vault_export(name: &str, ext: &str) -> bool {
+    const TOOLS: &[&str] = &[
+        "1password",
+        "bitwarden",
+        "dashlane",
+        "enpass",
+        "keepass",
+        "lastpass",
+        "nordpass",
+        "proton pass",
+        "protonpass",
+        "roboform",
+    ];
+    const WORDS: &[&str] = &[
+        "password",
+        "passwort",
+        "mot de passe",
+        "mots de passe",
+        "motdepasse",
+    ];
+    let data = matches!(
+        ext,
+        "csv" | "json" | "txt" | "xml" | "tsv" | "html" | "htm" | "xlsx"
+    );
+    // Du code peut s'appeler « password.rs » ; un tableau ou un texte, non.
+    data && TOOLS.iter().chain(WORDS).any(|w| name.contains(w))
 }
 
 /// Façon de lire ce fichier, ou `None` s'il ne doit pas être indexé.
@@ -149,9 +181,11 @@ pub fn classify(path: &str, size: u64) -> Option<Source> {
     (size <= MAX_TEXT_FILE && TEXT.binary_search(&ext).is_ok()).then_some(Source::Text)
 }
 
-/// Une clé privée collée dans un fichier texte ordinaire.
+/// Une clé privée dans un fichier texte ordinaire : PEM, SSH2, PuTTY ou WireGuard.
 pub fn contains_private_key(text: &str) -> bool {
-    text.contains("-----BEGIN") && text.contains("PRIVATE KEY")
+    (text.contains("---- BEGIN") || text.contains("-----BEGIN")) && text.contains("PRIVATE KEY")
+        || text.contains("PuTTY-User-Key-File-")
+        || text.contains("[Interface]") && text.contains("PrivateKey")
 }
 
 #[cfg(test)]
@@ -195,6 +229,9 @@ mod tests {
             ".npmrc",
             "logins.json",
             "putty.ppk",
+            "Chrome Passwords.csv",
+            "bitwarden_export_20260101.json",
+            "Mes mots de passe.txt",
         ] {
             assert_eq!(classify(&format!(r"C:\a\{name}"), 10), None, "{name}");
         }
@@ -209,10 +246,25 @@ mod tests {
             r"C:\Users\a\AppData\Local\Google\Chrome\User Data",
             r"C:\Users\a\AppData\Local\Google\Chrome\User Data\Default",
             r"C:\Users\a\AppData\Roaming\Mozilla\Firefox\Profiles\x",
+            r"C:\Users\a\AppData",
         ] {
             assert!(skip_folder(dir), "{dir}");
         }
         assert!(!skip_folder(r"C:\Users\a\Documents"));
         assert!(!skip_folder(r"C:\Mozilla\Firefox-notes"));
+    }
+
+    #[test]
+    fn private_keys_are_recognized() {
+        for text in [
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+            "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----",
+            "PuTTY-User-Key-File-3: ssh-ed25519",
+            "[Interface]\nPrivateKey = aaaa\n[Peer]",
+        ] {
+            assert!(contains_private_key(text), "{text}");
+        }
+        assert!(!contains_private_key("La PRIVATE KEY se garde secrète."));
+        assert_eq!(classify(r"C:\a\password.rs", 10), Some(Source::Text));
     }
 }

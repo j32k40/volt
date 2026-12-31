@@ -4,7 +4,7 @@
 //! dans une ligne de commande.
 
 use crate::{Result, wide, wide_units};
-use windows::Win32::Foundation::{E_INVALIDARG, HANDLE, HGLOBAL};
+use windows::Win32::Foundation::{E_INVALIDARG, GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -114,22 +114,46 @@ pub fn reveal(path: &[u8]) -> Result<()> {
 pub fn copy_text(text: &[u8]) -> Result<()> {
     let units = volt_core::wtf8::to_wide(text).ok_or(E_INVALIDARG)?;
     let units = wide_units(units)?;
-    // SAFETY: le bloc alloué a exactement la taille copiée ; il est déverrouillé
-    // avant SetClipboardData, qui en devient propriétaire en cas de succès. Le
-    // presse-papiers est refermé dans tous les cas.
+    open_clipboard()?;
+    // SAFETY: le presse-papiers est ouvert par ce fil, et refermé dans tous les cas. Le
+    // bloc alloué a exactement la taille copiée ; il est déverrouillé avant
+    // SetClipboardData, qui en devient propriétaire seulement en cas de succès.
     unsafe {
-        let block: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, size_of_val(&units[..]))?;
-        let target = GlobalLock(block);
-        if target.is_null() {
-            return Err(crate::Error::from_thread());
-        }
-        std::ptr::copy_nonoverlapping(units.as_ptr(), target.cast(), units.len());
-        let _ = GlobalUnlock(block);
-        OpenClipboard(None)?;
-        let done = EmptyClipboard()
-            .and_then(|()| SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(block.0))));
+        let fill = || {
+            let block: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, size_of_val(&units[..]))?;
+            let target = GlobalLock(block);
+            let done = if target.is_null() {
+                Err(crate::Error::from_thread())
+            } else {
+                std::ptr::copy_nonoverlapping(units.as_ptr(), target.cast(), units.len());
+                let _ = GlobalUnlock(block);
+                EmptyClipboard().and_then(|()| {
+                    SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(block.0)))
+                })
+            };
+            if done.is_err() {
+                let _ = GlobalFree(Some(block));
+            }
+            done.map(|_| ())
+        };
+        let done = fill();
         let _ = CloseClipboard();
-        done.map(|_| ())
+        done
+    }
+}
+
+/// Une autre appli peut tenir le presse-papiers un court instant.
+fn open_clipboard() -> Result<()> {
+    let mut tries = 0;
+    loop {
+        // SAFETY: appel sans pointeur.
+        match unsafe { OpenClipboard(None) } {
+            Err(_) if tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            other => return other,
+        }
     }
 }
 

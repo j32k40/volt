@@ -42,6 +42,12 @@ Check 'raccourci du menu Démarrer' (Test-Path "$env:APPDATA\Microsoft\Windows\S
 $info = (Get-Item "$app\volt.exe").VersionInfo
 Check "version de volt.exe : $($info.ProductVersion)" ("volt-$($info.ProductVersion)-setup.exe" -eq (Split-Path $setup -Leaf))
 
+# Aucune DLL n'est attendue à côté du programme.
+foreach ($file in 'volt.exe', 'volt-extract.exe', 'volt-service.exe') {
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$app\$file"))
+    Check "$file sans VCRUNTIME140.dll" ($text -notmatch 'VCRUNTIME140')
+}
+
 # Premier lancement, puis mise à jour pendant que Volt tourne.
 Start-Process "$app\volt.exe" '--background'
 WaitUntil 'index des noms enregistré' { Test-Path "$data\names.idx" }
