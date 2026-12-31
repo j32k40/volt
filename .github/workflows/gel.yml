@@ -40,6 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MACHINE: ${{ matrix.machine }}
+          SANS_SERVICE: ${{ matrix.machine > 10 && 'oui' || '' }}
         run: |
           $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA"
           Copy-Item packaging/reveil.ps1 $env:PUBLIC
@@ -52,7 +53,11 @@ jobs:
               $n++
               $env:TOUR = "tour $n"
               Write-Host "=== tour $n"
-              packaging/controle.ps1
+              packaging/test.ps1
+            }
+            if ($n) {
+              "$(Get-Date -Format HH:mm:ss) tour 2 fin" | Set-Content "$env:PUBLIC\etape.txt"
+              Start-Sleep 7
             }
           } finally {
             Stop-Process $beat -ErrorAction Ignore

@@ -10,7 +10,7 @@ $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $setup = (Get-Item 'target\dist\volt-*-setup.exe').FullName
 
 function Note([string] $what) {
-    "$(Get-Date -Format HH:mm:ss) $env:TOUR $what" | Set-Content "$env:PUBLIC\etape.txt"
+    "$(Get-Date -Format HH:mm:ss.f) $env:TOUR $what" | Set-Content "$env:PUBLIC\etape.txt"
 }
 function Check([string] $what, [bool] $ok) {
     Note "apres: $what"
@@ -57,17 +57,19 @@ foreach ($file in 'volt.exe', 'volt-extract.exe', 'volt-service.exe') {
 }
 
 # Premier lancement, puis mise à jour pendant que Volt tourne.
+Note 'pendant: premier lancement de Volt'
 Start-Process "$app\volt.exe" '--background'
 WaitUntil 'index des noms enregistré' { Test-Path "$data\names.idx" }
 $owners = (Get-Acl $data).Access | ForEach-Object { $_.IdentityReference.Value }
 Check "données privées : $owners" (@($owners | Where-Object { $_ -match 'Users|Everyone|Utilisateurs|Tout le monde' }).Count -eq 0)
-Run "$app\volt-service.exe" 'install'
+if (-not $env:SANS_SERVICE) { Run "$app\volt-service.exe" 'install' }
 Run $setup '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 Check 'la mise à jour a fermé Volt' (-not (Get-Process volt -ErrorAction Ignore))
-Check 'service en marche après la mise à jour' ((Get-Service VoltNames).Status -eq 'Running')
+Check 'service en marche après la mise à jour' ($env:SANS_SERVICE -or (Get-Service VoltNames).Status -eq 'Running')
 
 # Désinstallation, Volt étant ouvert et lancé au démarrage.
 Set-ItemProperty $run Volt "`"$app\volt.exe`" --background"
+Note 'pendant: second lancement de Volt'
 Start-Process "$app\volt.exe" '--background'
 WaitUntil 'Volt relancé' { Get-Process volt -ErrorAction Ignore }
 Start-Sleep 3

@@ -10,17 +10,19 @@ function Keep([string] $text) {
 }
 $failed = 0; $last = ''; $sent = [DateTime]::MinValue
 while ($true) {
-    Start-Sleep -Milliseconds 300
+    Start-Sleep -Milliseconds 100
     $step = ''
     try {
         # Partage complet : lire ce fichier ne doit jamais gêner le parcours testé.
         $file = [IO.FileStream]::new("$env:PUBLIC\etape.txt", 'Open', 'Read', 'ReadWrite, Delete')
         $step = [IO.StreamReader]::new($file).ReadToEnd().Trim(); $file.Dispose()
     } catch { }
-    if ($step -and $step -ne $last) { $last = $step; Keep $step }
-    if (((Get-Date) - $sent).TotalSeconds -lt 5) { continue }
+    # Envoyé dès qu'une étape commence, sinon toutes les 5 secondes.
+    $new = $step -and $step -ne $last
+    if ($new) { $last = $step; Keep $step }
+    if (-not ($new -and $step -match 'pendant|attente|tour 2') -and ((Get-Date) - $sent).TotalSeconds -lt 5) { continue }
     $sent = Get-Date
-    $text = "$(Get-Date -Format HH:mm:ss) | $last"
+    $text = "$(Get-Date -Format HH:mm:ss.f) | $last"
     $body = @{ state = 'pending'; context = "machine $env:MACHINE"; description = $text.Substring(0, [Math]::Min(138, $text.Length)) } | ConvertTo-Json
     try {
         Invoke-RestMethod $url -Method Post -Headers $headers -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 5 | Out-Null
