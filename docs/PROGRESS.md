@@ -15,21 +15,21 @@ Windows n'est pas encore verte.
 | Raccourci global, saisie accentuée, confirmation avant redémarrage | réussis |
 | Applis du menu Démarrer et icônes | réussis (175 applis) |
 | Fichiers par nom, suivi en direct | réussi |
-| Bac à sable (PDF, Office) | **échec** : le processus isolé ne démarre pas |
-| Contenu des PDF et Office | **échec**, conséquence du précédent |
+| Bac à sable (PDF, Office) | corrigé et réussi dans un essai isolé ; à confirmer sur `main` |
+| Contenu des PDF et Office | **échec** avant cette correction ; à revérifier |
 | Service NTFS | liste réussie ; fuite de noms et désinstallation non vérifiées |
 | Installateur et version portable | fichiers créés ; installation non vérifiée |
 
 ## Où reprendre
 
-1. Bac à sable : lire le résultat de la branche jetable `essai/bac-a-sable`
-   (exécution 52871090114), qui compare sept variantes de lancement. Corriger dans
-   `crates/platform-windows/src/sandbox.rs`, puis supprimer la branche.
-2. Lire l'exécution 52871093085 (`main`, commit b1677d8). Elle contient les
-   corrections, pas encore vérifiées sous Windows, de l'arrêt du service, du mot de
-   passe du compte d'essai et du test `live_changes`.
-3. Recherche de contenu : un début de mot de deux lettres (« mo ») prend 85 à 145 ms
-   sous Linux, contre 1,4 ms au p95. À corriger, cause pas encore établie.
+1. Lire la dernière exécution de `main`. Elle doit confirmer sous Windows les
+   corrections du bac à sable (Windows exige `LOCALAPPDATA` pour un AppContainer ;
+   cause confirmée par un essai isolé), de l'arrêt du service, du mot de passe du
+   compte d'essai et du test `live_changes`.
+2. Tâche `fuzz` : la cible musl de `cargo-fuzz` est remplacée par la cible gnu.
+3. Pour la v1.1 : un début de mot commun à 50 000 mots différents (« mo » dans le
+   corpus du banc, qui en invente autant) prend 85 à 145 ms sous Linux. tantivy
+   parcourt alors chacun de ces mots.
 4. Latence raccourci → barre visible en version optimisée : à lire dans le job
    `package`. Si le p95 dépasse 50 ms, garder la fenêtre dessinée et masquée.
 5. Ajouter `docs/images/barre.png` (artefact `captures`) et

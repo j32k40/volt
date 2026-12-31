@@ -21,6 +21,7 @@ fn main() {
             .is_ok_and(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok()),
         "spawn" => std::process::Command::new(target).spawn().is_ok(),
         "env" => std::env::var_os(target).is_some(),
+        "mentions" => std::env::vars().any(|(_, value)| value.contains(target)),
         "memory" => {
             let mut blocks = Vec::new();
             for _ in 0..4096 {

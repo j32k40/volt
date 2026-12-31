@@ -207,8 +207,10 @@ impl Extractor {
             },
             lpAttributeList: attributes.list(),
         };
-        // Environnement vide : rien sur l'utilisateur n'est transmis.
-        let environment = [0u16; 2];
+        // Rien sur l'utilisateur n'est transmis. Pour un AppContainer, Windows exige
+        // LOCALAPPDATA, dont il tire aussi TEMP : cette valeur ne révèle rien, et le
+        // processus n'a de toute façon accès à aucun dossier.
+        let environment: Vec<u16> = "LOCALAPPDATA=C:\\Windows\0\0".encode_utf16().collect();
         let mut info = PROCESS_INFORMATION::default();
         // SAFETY: `exe` se termine par un zéro et est passé comme programme, sans
         // ligne de commande. Les attributs, et tout ce qu'ils désignent, vivent

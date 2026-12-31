@@ -34,6 +34,10 @@ fn files_of_the_user_are_out_of_reach() {
     let home = std::env::var("USERPROFILE").unwrap();
     assert_eq!(ask(&format!("list {home}")).as_deref(), Some("non"));
     assert_eq!(ask("env USERPROFILE").as_deref(), Some("non"));
+    let user = std::env::var("USERNAME").unwrap();
+    assert_eq!(ask(&format!("mentions {user}")).as_deref(), Some("non"));
+    // Témoin : la recherche dans l'environnement fonctionne.
+    assert_eq!(ask("mentions Packages").as_deref(), Some("oui"));
     assert_eq!(std::fs::read_to_string(secret).unwrap(), "secret");
 }
 

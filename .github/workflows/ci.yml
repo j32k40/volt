@@ -116,5 +116,5 @@ jobs:
       - run: rustup toolchain install "$TOOLCHAIN" --profile minimal
       - run: |
           for target in $(cargo "+$TOOLCHAIN" fuzz list); do
-            cargo "+$TOOLCHAIN" fuzz run "$target" -- -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -verbosity=0 -print_final_stats=1
+            cargo "+$TOOLCHAIN" fuzz run --target x86_64-unknown-linux-gnu "$target" -- -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -verbosity=0 -print_final_stats=1
           done
