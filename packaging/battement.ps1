@@ -20,9 +20,11 @@ while ($true) {
     # Envoyé dès qu'une étape commence, sinon toutes les 5 secondes.
     $new = $step -and $step -ne $last
     if ($new) { $last = $step; Keep $step }
-    if (-not ($new -and $step -match 'pendant|attente|tour 2') -and ((Get-Date) - $sent).TotalSeconds -lt 5) { continue }
+    if (-not ($new -and $step -match 'pendant|attente|tour 2') -and ((Get-Date) - $sent).TotalSeconds -lt 8) { continue }
     $sent = Get-Date
-    $text = "$(Get-Date -Format HH:mm:ss.f) | $last"
+    # Une machine virtuelle imbriquée a-t-elle démarré ?
+    $vm = (Get-Process wsl*, vmmem*, vmwp, vmcompute -ErrorAction Ignore | ForEach-Object Name | Sort-Object -Unique) -join ','
+    $text = "$(Get-Date -Format HH:mm:ss.f) | $last | vm:$vm"
     $body = @{ state = 'pending'; context = "machine $env:MACHINE"; description = $text.Substring(0, [Math]::Min(138, $text.Length)) } | ConvertTo-Json
     try {
         Invoke-RestMethod $url -Method Post -Headers $headers -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 5 | Out-Null

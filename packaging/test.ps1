@@ -10,7 +10,10 @@ $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $setup = (Get-Item 'target\dist\volt-*-setup.exe').FullName
 
 function Note([string] $what) {
-    "$(Get-Date -Format HH:mm:ss.f) $env:TOUR $what" | Set-Content "$env:PUBLIC\etape.txt"
+    # Partage complet : le témoin peut lire au même instant sans faire échouer l'essai.
+    $file = [IO.FileStream]::new("$env:PUBLIC\etape.txt", 'Create', 'Write', 'ReadWrite, Delete')
+    $bytes = [Text.Encoding]::UTF8.GetBytes("$(Get-Date -Format HH:mm:ss.f) $env:TOUR $what")
+    $file.Write($bytes, 0, $bytes.Length); $file.Dispose()
 }
 function Check([string] $what, [bool] $ok) {
     Note "apres: $what"
