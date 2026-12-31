@@ -143,6 +143,7 @@ pub fn sync(
     }
     if removed > 0 {
         batches.update.erase_removed()?;
+        batches.update = index.update()?;
     }
     for (path, stamp) in last {
         if !go_on() {
