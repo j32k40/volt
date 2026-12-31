@@ -5,7 +5,7 @@ use crate::pipe::Pipe;
 use crate::{Error, Result, wide, wide_units};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
     E_FAIL, ERROR_CALL_NOT_IMPLEMENTED, ERROR_CANCELLED, ERROR_SERVICE_DOES_NOT_EXIST,
@@ -303,7 +303,7 @@ fn report(
     let _ = unsafe { SetServiceStatus(handle, &status) };
 }
 
-static HANDLE_VALUE: OnceLock<isize> = OnceLock::new();
+static STOP: OnceLock<mpsc::Sender<()>> = OnceLock::new();
 
 /// Appelé par Windows sur un fil dédié.
 unsafe extern "system" fn main(_count: u32, _args: *mut PWSTR) {
@@ -312,11 +312,18 @@ unsafe extern "system" fn main(_count: u32, _args: *mut PWSTR) {
     let handle =
         unsafe { RegisterServiceCtrlHandlerExW(PCWSTR(name.as_ptr()), Some(control), None) };
     let Ok(handle) = handle else { return };
-    let _ = HANDLE_VALUE.set(handle.0 as isize);
+    let (stop, stopped) = mpsc::channel();
+    let _ = STOP.set(stop.clone());
     report(handle, SERVICE_RUNNING);
-    if let Some(body) = BODY.get() {
-        body();
-    }
+    std::thread::spawn(move || {
+        if let Some(body) = BODY.get() {
+            body();
+        }
+        let _ = stop.send(());
+    });
+    // Demande d'arrêt, ou fin inattendue. Le service ne modifie rien : il n'y a
+    // aucun travail à terminer, et la fin du processus ferme ses connexions.
+    let _ = stopped.recv();
     report(handle, SERVICE_STOPPED);
 }
 
@@ -328,11 +335,10 @@ unsafe extern "system" fn control(
 ) -> u32 {
     match code {
         SERVICE_CONTROL_STOP => {
-            if let Some(handle) = HANDLE_VALUE.get() {
-                report(SERVICE_STATUS_HANDLE(*handle as *mut _), SERVICE_STOPPED);
+            if let Some(stop) = STOP.get() {
+                let _ = stop.send(());
             }
-            // Le service ne modifie rien : il n'y a aucun travail à terminer.
-            std::process::exit(0);
+            NO_ERROR.0
         }
         SERVICE_CONTROL_INTERROGATE => NO_ERROR.0,
         _ => ERROR_CALL_NOT_IMPLEMENTED.0,

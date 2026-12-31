@@ -67,6 +67,14 @@ fn read_frame(mut input: impl Read, max: usize) -> io::Result<(u8, Vec<u8>)> {
     Ok((tag, body))
 }
 
+/// Le document n'a pas pu être lu pour une raison qui ne tient pas à lui : bac à
+/// sable indisponible, fichier verrouillé. À réessayer plus tard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unavailable;
+
+/// Texte, ou `None` pour un document illisible.
+pub type Extracted = Result<Option<String>, Unavailable>;
+
 pub fn write_request(out: impl Write, kind: Kind, document: &[u8]) -> io::Result<()> {
     write_frame(out, kind as u8, document, MAX_DOCUMENT)
 }

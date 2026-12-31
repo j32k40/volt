@@ -7,7 +7,7 @@ use std::fs::{self, Metadata};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
-use volt_core::extraction::Kind;
+use volt_core::extraction::{Extracted, Kind, Unavailable};
 
 /// Enregistre régulièrement : une interruption ne perd que le dernier lot.
 const BATCH: usize = 200;
@@ -26,12 +26,13 @@ pub struct Report {
     pub removed: usize,
 }
 
-/// `extract` lit un PDF ou un fichier Office, dans un processus isolé. `go_on` est
+/// `extract` lit un PDF ou un fichier Office, dans un processus isolé, et donne
+/// `None` si le document est illisible. `go_on` est
 /// consulté avant chaque fichier : il peut attendre (batterie) ou arrêter.
 pub fn sync(
     index: &ContentIndex,
     folders: &[PathBuf],
-    extract: &dyn Fn(Kind, &[u8]) -> Option<String>,
+    extract: &dyn Fn(Kind, &[u8]) -> Extracted,
     go_on: &dyn Fn() -> bool,
 ) -> tantivy::Result<Report> {
     let mut known = index.known()?;
@@ -83,7 +84,10 @@ pub fn sync(
             }
             // Un document illisible est retenu avec un texte vide : il ne sera pas
             // réessayé tant qu'il n'a pas changé.
-            let body = read(&path, source, extract).unwrap_or_default();
+            let Ok(body) = read(&path, source, extract) else {
+                continue;
+            };
+            let body = body.unwrap_or_default();
             update.put(&key, stamp, &body)?;
             report.indexed += 1;
             if report.indexed.is_multiple_of(BATCH) {
@@ -112,11 +116,7 @@ fn stamp(meta: &Metadata) -> Stamp {
     }
 }
 
-fn read(
-    path: &Path,
-    source: Source,
-    extract: &dyn Fn(Kind, &[u8]) -> Option<String>,
-) -> Option<String> {
+fn read(path: &Path, source: Source, extract: &dyn Fn(Kind, &[u8]) -> Extracted) -> Extracted {
     let max = match source {
         Source::Text => rules::MAX_TEXT_FILE,
         Source::Document(_) => volt_core::extraction::MAX_DOCUMENT as u64,
@@ -124,18 +124,16 @@ fn read(
     let mut bytes = Vec::new();
     // Le fichier peut grandir pendant la lecture : la limite s'applique ici aussi.
     fs::File::open(path)
-        .ok()?
-        .take(max + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
+        .and_then(|f| f.take(max + 1).read_to_end(&mut bytes))
+        .map_err(|_| Unavailable)?;
     if bytes.len() as u64 > max {
-        return None;
+        return Ok(None);
     }
     let text = match source {
-        Source::Text => decode(&bytes)?,
+        Source::Text => decode(&bytes),
         Source::Document(kind) => extract(kind, &bytes)?,
     };
-    (!rules::contains_private_key(&text)).then_some(text)
+    Ok(text.filter(|t| !rules::contains_private_key(t)))
 }
 
 /// UTF-8, UTF-16 avec marque, ou Windows-1252. `None` pour un fichier binaire.
@@ -193,7 +191,7 @@ mod tests {
         sync(
             index,
             &[dir.join("docs")],
-            &|_, b| Some(String::from_utf8_lossy(b).into()),
+            &|_, b| Ok(Some(String::from_utf8_lossy(b).into())),
             &|| true,
         )
         .unwrap()
@@ -271,13 +269,33 @@ mod tests {
     fn interruption_keeps_the_index_usable() {
         let (tmp, index) = setup();
         let left = Cell::new(3);
-        let r = sync(&index, &[tmp.path().join("docs")], &|_, _| None, &|| {
-            left.set(left.get() - 1);
-            left.get() > 0
-        });
+        let r = sync(
+            &index,
+            &[tmp.path().join("docs")],
+            &|_, _| Ok(None),
+            &|| {
+                left.set(left.get() - 1);
+                left.get() > 0
+            },
+        );
         assert_eq!(r.unwrap().outcome, Outcome::Interrupted);
         assert_eq!(all(&index, tmp.path()).outcome, Outcome::Complete);
         assert_eq!(found(&index, "annulee"), ["b.md"]);
+    }
+
+    #[test]
+    fn a_failing_sandbox_does_not_condemn_the_document() {
+        let (tmp, index) = setup();
+        let docs = [tmp.path().join("docs")];
+        sync(&index, &docs, &|_, _| Err(Unavailable), &|| true).unwrap();
+        assert_eq!(found(&index, "contrat"), Vec::<String>::new());
+        // Le document n'a pas changé, mais il est réessayé.
+        assert_eq!(all(&index, tmp.path()).indexed, 1);
+        assert_eq!(found(&index, "contrat"), ["c.pdf"]);
+        // Un document vraiment illisible, lui, n'est lu qu'une fois.
+        fs::write(docs[0].join("d.pdf"), "abime").unwrap();
+        let unreadable = || sync(&index, &docs, &|_, _| Ok(None), &|| true).unwrap();
+        assert_eq!((unreadable().indexed, unreadable().indexed), (1, 0));
     }
 
     #[test]
@@ -288,7 +306,7 @@ mod tests {
         assert_eq!(all(&index, tmp.path()).removed, 0);
         assert_eq!(found(&index, "annulee"), ["b.md"]);
         // Un dossier retiré des réglages, lui, est oublié.
-        let r = sync(&index, &[], &|_, _| None, &|| true).unwrap();
+        let r = sync(&index, &[], &|_, _| Ok(None), &|| true).unwrap();
         assert_eq!((r.removed, index.len()), (6, 0));
     }
 

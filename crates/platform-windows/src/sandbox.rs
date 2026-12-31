@@ -10,11 +10,13 @@ use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 use volt_core::extraction::{Kind, read_response, write_request};
 use windows::Win32::Foundation::{
-    E_FAIL, ERROR_ALREADY_EXISTS, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
+    ERROR_ALREADY_EXISTS, HANDLE, HANDLE_FLAG_INHERIT, NTSTATUS, STATUS_ACCESS_DENIED,
+    STATUS_DLL_INIT_FAILED, STATUS_DLL_NOT_FOUND, STATUS_ENTRYPOINT_NOT_FOUND,
+    SetHandleInformation,
 };
 use windows::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
@@ -30,11 +32,11 @@ use windows::Win32::System::JobObjects::{
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, IDLE_PRIORITY_CLASS, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
-    UpdateProcThreadAttribute,
+    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, IDLE_PRIORITY_CLASS,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -65,6 +67,9 @@ impl Drop for Container {
 }
 
 fn container() -> Result<Container> {
+    // Deux créations simultanées du même profil échouent sous Windows.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let name = wide(CONTAINER)?;
     let name = PCWSTR(name.as_ptr());
     // SAFETY: `name` se termine par un zéro et vit pendant les deux appels.
@@ -109,17 +114,14 @@ impl Extractor {
         })
     }
 
-    /// Texte du document. `None` s'il est illisible, trop long à traiter, ou si le
-    /// processus a échoué.
-    pub fn extract(&self, kind: Kind, document: &[u8]) -> Option<String> {
-        self.run(kind, document).ok().flatten()
-    }
-
-    fn run(&self, kind: Kind, document: &[u8]) -> Result<Option<String>> {
+    /// Texte du document. `None` s'il est illisible, trop long à traiter, ou s'il a
+    /// fait échouer le processus. Une erreur signifie que le processus n'a pas pu
+    /// démarrer : le document n'y est pour rien.
+    pub fn extract(&self, kind: Kind, document: &[u8]) -> Result<Option<String>> {
         let job = self.job()?;
         let (child_in, mut parent_in) = pipe::<Handle, File>(true)?;
         let (parent_out, child_out) = pipe::<File, Handle>(false)?;
-        self.spawn(&job, child_in, child_out)?;
+        let process = self.spawn(&job, child_in, child_out)?;
 
         std::thread::scope(|s| {
             // Écrire et lire en même temps : un processus qui ne lit pas tout, ou
@@ -133,12 +135,17 @@ impl Extractor {
                 let _ = tx.send(read_response(parent_out));
             });
             let answer = rx.recv_timeout(self.limits.time);
+            let failure = match &answer {
+                Ok(Err(_)) => start_failure(&process),
+                _ => None,
+            };
             // Tuer le job ferme les tubes, ce qui termine les deux fils.
             // SAFETY: `job` est ouvert.
             let _ = unsafe { TerminateJobObject(job.0, 1) };
-            match answer {
-                Ok(text) => text.map_err(Error::from),
-                Err(_) => Err(E_FAIL.into()),
+            match (failure, answer) {
+                (Some(e), _) => Err(e),
+                (None, Ok(Ok(text))) => Ok(text),
+                (None, _) => Ok(None),
             }
         })
     }
@@ -178,7 +185,7 @@ impl Extractor {
 
     /// Les extrémités du tube données au processus sont fermées ici après son
     /// lancement : sa mort devient visible comme une fin de fichier.
-    fn spawn(&self, job: &Handle, input: Handle, output: Handle) -> Result<()> {
+    fn spawn(&self, job: &Handle, input: Handle, output: Handle) -> Result<Handle> {
         let exe = crate::wide_units(self.exe.as_os_str().encode_wide().collect())?;
         let jobs = [job.0];
         let inherited = [input.0, output.0];
@@ -223,9 +230,29 @@ impl Extractor {
                 &mut info,
             )?;
         }
-        drop((Handle(info.hProcess), Handle(info.hThread)));
-        Ok(())
+        drop(Handle(info.hThread));
+        Ok(Handle(info.hProcess))
     }
+}
+
+/// Erreur de Windows si ce processus s'est terminé avant même d'exécuter son code.
+fn start_failure(process: &Handle) -> Option<Error> {
+    let mut code = 0;
+    // SAFETY: `process` est ouvert et `code` valide pendant l'appel. L'attente laisse
+    // à un processus qui vient de fermer ses tubes le temps de se terminer.
+    unsafe {
+        WaitForSingleObject(process.0, 2_000);
+        GetExitCodeProcess(process.0, &mut code).ok()?;
+    }
+    let status = NTSTATUS(code as i32);
+    [
+        STATUS_ACCESS_DENIED,
+        STATUS_DLL_NOT_FOUND,
+        STATUS_DLL_INIT_FAILED,
+        STATUS_ENTRYPOINT_NOT_FOUND,
+    ]
+    .contains(&status)
+    .then(|| status.into())
 }
 
 /// Tube anonyme (lecture, écriture). Seule l'extrémité du processus enfant est

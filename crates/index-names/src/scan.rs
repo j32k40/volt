@@ -318,7 +318,8 @@ mod tests {
     #[test]
     fn live_changes() {
         let (tmp, mut index) = tree();
-        let at = |p: &str| tmp.path().join(p);
+        // Avec les séparateurs du système, comme les donne Windows.
+        let at = |p: &str| tmp.path().join(p.split('/').collect::<PathBuf>());
         fs::write(at("dossier1/neuf.md"), "").unwrap();
         apply(&mut index, Change::Added(at("dossier1/neuf.md")));
         assert_eq!(count(&index, "neuf"), 1);
@@ -327,8 +328,8 @@ mod tests {
         apply(&mut index, Change::Renamed(at("dossier1"), at("archive")));
         let hit = index.search("neuf", 1, &|| false).unwrap()[0];
         assert_eq!(
-            from_bytes(&index.path(hit.id).unwrap()),
-            at("archive/neuf.md").strip_prefix("/").unwrap().as_os_str()
+            Path::new("/").join(from_bytes(&index.path(hit.id).unwrap())),
+            at("archive/neuf.md")
         );
 
         apply(&mut index, Change::Removed(at("archive")));

@@ -122,7 +122,7 @@ fn content(count: usize) {
     let index = volt_index_content::ContentIndex::open(&dir.path().join("index")).expect("index");
     let start = Instant::now();
     let report =
-        volt_index_content::sync(&index, &[docs], &|_, _| None, &|| true).expect("indexation");
+        volt_index_content::sync(&index, &[docs], &|_, _| Ok(None), &|| true).expect("indexation");
     println!(
         "{} documents ({:.1} Mo), indexés en {:.1} s",
         report.indexed,

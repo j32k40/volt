@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 use volt::engine::Passage;
+use volt_core::extraction::Unavailable;
 use volt_index_content::{ContentIndex, sync};
 use volt_platform_windows::drives::{self, Event, Watch, Watcher};
 use volt_platform_windows::sandbox::{Extractor, Limits};
@@ -94,7 +95,10 @@ impl Service<'_> {
         loop {
             let news = std::cell::RefCell::new(Vec::new());
             let go_on = || self.may_continue(&news);
-            let extract = |kind, bytes: &[u8]| self.extractor.as_ref()?.extract(kind, bytes);
+            let extract = |kind, bytes: &[u8]| {
+                let extractor = self.extractor.as_ref().ok_or(Unavailable)?;
+                extractor.extract(kind, bytes).map_err(|_| Unavailable)
+            };
             // Une erreur d'écriture (disque plein) sera retentée au prochain changement.
             let _ = sync(self.index, &folders, &extract, &go_on);
             let mut news = news.into_inner();

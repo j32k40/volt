@@ -14,7 +14,9 @@ fn probe(limits: Limits) -> Extractor {
 }
 
 fn ask(order: &str) -> Option<String> {
-    probe(Limits::default()).extract(Kind::Pdf, order.as_bytes())
+    probe(Limits::default())
+        .extract(Kind::Pdf, order.as_bytes())
+        .unwrap()
 }
 
 #[test]
@@ -55,10 +57,10 @@ fn runaway_processes_are_killed() {
         memory: 64 << 20,
     };
     let start = Instant::now();
-    assert_eq!(probe(limits).extract(Kind::Pdf, b"hang"), None);
+    assert_eq!(probe(limits).extract(Kind::Pdf, b"hang"), Ok(None));
     assert!(start.elapsed() < Duration::from_secs(5));
-    assert_eq!(probe(limits).extract(Kind::Pdf, b"memory"), None);
-    assert_eq!(probe(limits).extract(Kind::Pdf, b"crash"), None);
+    assert_eq!(probe(limits).extract(Kind::Pdf, b"memory"), Ok(None));
+    assert_eq!(probe(limits).extract(Kind::Pdf, b"crash"), Ok(None));
 }
 
 #[test]
@@ -67,6 +69,9 @@ fn a_program_that_ignores_its_input_does_not_block() {
     let mut order = b"crash ".to_vec();
     order.resize(32 << 20, b'x');
     let start = Instant::now();
-    assert_eq!(probe(Limits::default()).extract(Kind::Pdf, &order), None);
+    assert_eq!(
+        probe(Limits::default()).extract(Kind::Pdf, &order),
+        Ok(None)
+    );
     assert!(start.elapsed() < Duration::from_secs(15));
 }

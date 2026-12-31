@@ -261,5 +261,6 @@ impl Drop for LoggedOn {
 pub fn random_password() -> Result<String> {
     // SAFETY: appel sans pointeur en entrée.
     let id = unsafe { CoCreateGuid()? };
-    Ok(format!("Aa1!{:08x}{:04x}", id.data1, id.data2))
+    // Au-delà de 14 caractères, `net user` demande une confirmation.
+    Ok(format!("Aa1!{:08x}", id.data1))
 }
