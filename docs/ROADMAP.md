@@ -72,4 +72,4 @@ construite sur une base cassée.
 | v1.1 | publiée (1.1.0) |
 | v1.2 | publiée (1.2.0) |
 | v1.3 | publiée (1.3.0) |
-| v1.4 | codée et verte sous Windows, relecture à faire |
+| v1.4 | publiée (1.4.0) |

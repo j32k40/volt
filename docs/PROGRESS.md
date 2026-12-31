@@ -11,7 +11,7 @@ Reprendre ici après une interruption. Plan : [PLAN.md](PLAN.md), versions :
 | [1.1.0](https://github.com/j32k40/volt/releases/tag/v1.1.0) | publiée le 31 décembre 2026 |
 | [1.2.0](https://github.com/j32k40/volt/releases/tag/v1.2.0) | publiée le 31 décembre 2026 |
 | [1.3.0](https://github.com/j32k40/volt/releases/tag/v1.3.0) | publiée le 31 décembre 2026 |
-| 1.4 | verte sous Windows et relue, [demande de fusion 4](https://github.com/j32k40/volt/pull/4) |
+| [1.4.0](https://github.com/j32k40/volt/releases/tag/v1.4.0) | en cours de publication |
 
 L'étiquette `v1.0.0` existe, sans fichiers (décision 26 dans [DECISIONS.md](DECISIONS.md)).
 
