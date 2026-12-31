@@ -1,0 +1,45 @@
+name: Publication
+
+# Pousser l'étiquette « v1.2.3 » publie la version 1.2.3, si tous les essais passent.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Les fichiers mêmes que la CI vient d'essayer, sans nouvelle compilation.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: volt
+          path: dist
+      - name: Vérification et publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          notes="docs/releases/$version.md"
+          test -f "$notes"
+          cd dist
+          test -f "volt-$version-setup.exe"
+          test -f "volt-$version-portable.zip"
+          sha256sum --check SHA256SUMS.txt
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Volt $version" --notes-file "../$notes" \
+            "volt-$version-setup.exe" "volt-$version-portable.zip" SHA256SUMS.txt

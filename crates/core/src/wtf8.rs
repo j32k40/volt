@@ -38,7 +38,12 @@ pub fn to_wide(mut bytes: &[u8]) -> Option<Vec<u16>> {
         let [0xED, b @ 0xA0..=0xBF, c @ 0x80..=0xBF, rest @ ..] = tail else {
             return None;
         };
-        out.push(0xD000 | (u16::from(b & 0x3F) << 6) | u16::from(c & 0x3F));
+        let unit = 0xD000 | (u16::from(b & 0x3F) << 6) | u16::from(c & 0x3F);
+        // Une paire écrite en deux morceaux donnerait deux écritures d'un même nom.
+        if unit >= 0xDC00 && matches!(out.last(), Some(0xD800..=0xDBFF)) {
+            return None;
+        }
+        out.push(unit);
         bytes = rest;
     }
 }
@@ -62,7 +67,9 @@ mod tests {
 
     #[test]
     fn garbage_is_refused() {
-        for bad in [&[0xFF][..], &[0xED, 0xA0], &[0xC0, 0x80], &[0x80]] {
+        // Le dernier : une paire de demi-codets, trouvée par fuzzing.
+        let pair = [0xED, 0xA9, 0x8A, 0xED, 0xB9, 0x8A];
+        for bad in [&[0xFF][..], &[0xED, 0xA0], &[0xC0, 0x80], &[0x80], &pair] {
             assert_eq!(to_wide(bad), None);
         }
     }

@@ -97,3 +97,24 @@ jobs:
           tool: cargo-deny,cargo-audit
       - run: cargo deny --locked check
       - run: cargo audit --deny warnings
+
+  # Analyseurs maison et protocoles face à des entrées quelconques.
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Le fuzzing compile avec des options de débogage de la version nightly.
+      RUSTFLAGS: ""
+      TOOLCHAIN: nightly-2026-12-29
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: cargo-fuzz
+      - run: rustup toolchain install "$TOOLCHAIN" --profile minimal
+      - run: |
+          for target in $(cargo "+$TOOLCHAIN" fuzz list); do
+            cargo "+$TOOLCHAIN" fuzz run "$target" -- -max_total_time=60 -timeout=10 -rss_limit_mb=2048 -verbosity=0 -print_final_stats=1
+          done

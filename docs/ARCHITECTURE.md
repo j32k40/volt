@@ -1,0 +1,79 @@
+# Architecture
+
+## Programmes
+
+```mermaid
+flowchart LR
+    U[Utilisateur] --> V[volt.exe<br>barre, index, réglages]
+    V -->|document, par tube| E[volt-extract.exe<br>AppContainer, un par document]
+    V -->|canal nommé, optionnel| S[volt-service.exe<br>LocalSystem, lecture seule]
+    V --> D[(%LOCALAPPDATA%\Volt)]
+    S --> N[(MFT et journal NTFS)]
+```
+
+- **`volt.exe`** tourne sous le compte de l'utilisateur, sans élévation.
+- **`volt-extract.exe`** lit les PDF et fichiers Office, sans aucun droit.
+- **`volt-service.exe`** n'existe que si l'utilisateur active l'indexation rapide.
+
+## Crates
+
+| Crate | Rôle | Testée sous |
+| --- | --- | --- |
+| `core` | recherche approchée, usage, calculs, unités, web, réglages, textes, protocoles | Linux et Windows |
+| `index-names` | index des noms, format disque, parcours, changements | Linux et Windows |
+| `index-content` | index du contenu (tantivy), exclusions, extraits | Linux et Windows |
+| `extract` | texte des PDF, docx, pptx et xlsx | Linux et Windows |
+| `service` | service NTFS | Windows |
+| `platform-windows` | tous les appels à Windows, seule crate avec de l'`unsafe` | Windows |
+| `ui` | fenêtres Slint | Windows |
+| `app` | assemblage et fils d'exécution | Windows, moteur de résultats aussi sous Linux |
+| `bench` | mesures reproductibles | Linux et Windows |
+| `sandbox-probe` | programme hostile pour les tests, jamais livré | Windows |
+
+## Fils d'exécution de `volt.exe`
+
+| Fil | Travail |
+| --- | --- |
+| interface | affichage et clavier, jamais d'accès disque ni de calcul long |
+| `volt-hotkey` | attend le raccourci global |
+| `volt-worker` | recherche, icônes, lancement |
+| `volt-names` | index des noms : lecture initiale, puis changements en direct |
+| `volt-watch` (un par disque) | reçoit les changements de Windows |
+| `volt-content` | index du contenu, en priorité basse, en pause sur batterie |
+| `volt-instance` | attend un second lancement ou une demande de fermeture |
+
+Tous attendent un événement : aucun ne se réveille quand il n'y a rien à faire,
+sauf une vérification du focus toutes les 100 ms pendant que la barre est visible.
+
+## Une frappe
+
+1. L'interface envoie le texte avec un numéro croissant.
+2. `volt-worker` ignore toute demande dont le numéro n'est plus le dernier ; la
+   recherche des noms s'interrompt aussi en cours de route.
+3. Applis, calculs, web et fichiers sont classés ensemble et affichés.
+4. Les passages trouvés dans les documents complètent la liste sans déplacer la
+   sélection. Les icônes manquantes arrivent en dernier.
+
+## Index des noms
+
+Les noms repliés (minuscules, sans accents) se suivent dans un seul bloc, parcouru
+en parallèle. Un million de noms tient dans environ 72 Mo. L'index est enregistré
+avec une somme de contrôle ; altéré ou d'une autre version, il est reconstruit.
+
+Au lancement, Volt surveille d'abord les disques, puis les lit : aucun changement
+ne se perd entre les deux. Si Windows signale un débordement, tout est relu.
+
+Avec le service NTFS, la liste vient de la MFT et le journal USN permet de
+rattraper les changements survenus pendant que Volt était fermé.
+
+## Données
+
+Dans `%LOCALAPPDATA%\Volt`, ou dans `data` à côté de `volt.exe` en version
+portable. Seul l'utilisateur y a accès.
+
+| Fichier | Contenu |
+| --- | --- |
+| `settings.toml` | réglages |
+| `usage.toml` | fréquence d'utilisation, pour le classement |
+| `names.idx`, `names.journal` | index des noms et position dans le journal NTFS |
+| `content\` | index du contenu |

@@ -2,6 +2,9 @@
 
 Version couverte : v1.0. À relire avant chaque version (voir ROADMAP.md).
 
+Les parades signalées ici sont essayées sous Windows à chaque CI, sauf mention
+contraire dans PROGRESS.md.
+
 ## Ce que Volt protège
 
 - Le contenu et les noms des fichiers de l'utilisateur, y compris l'index.
@@ -13,8 +16,8 @@ Version couverte : v1.0. À relire avant chaque version (voir ROADMAP.md).
 | Composant | Privilèges | Entrées non fiables |
 | --- | --- | --- |
 | `volt.exe` (interface, index) | utilisateur, jamais élevé | noms de fichiers, réponses du service et de l'extracteur, fichiers de réglages et d'index |
-| `volt-extract.exe` | jeton restreint, intégrité basse, job limité | contenu des PDF et fichiers Office |
-| `volt-service.exe` (optionnel) | service Windows, lecture de volume | tout message reçu sur le canal nommé, structures NTFS |
+| `volt-extract.exe` | AppContainer sans capacité, job limité | contenu des PDF et fichiers Office |
+| `volt-service.exe` (optionnel) | LocalSystem à privilèges réduits, jeton restreint en écriture | tout message reçu sur le canal nommé, structures NTFS |
 
 ## Menaces et parades
 
@@ -22,12 +25,15 @@ Version couverte : v1.0. À relire avant chaque version (voir ROADMAP.md).
 
 Risque : exécution de code, blocage, épuisement mémoire, bombe de décompression.
 
-- Extraction dans un processus séparé, à jeton restreint et intégrité basse, placé
-  dans un job : mémoire plafonnée, aucun processus enfant, fin avec le parent.
+- Extraction dans un processus séparé, dans un AppContainer sans capacité : ni
+  réseau, ni accès aux fichiers de l'utilisateur. Un job plafonne sa mémoire à
+  512 Mo, interdit les processus enfants et le termine avec Volt.
+- Un processus par document : un fichier piégé ne voit jamais le suivant.
 - Le parent ouvre le fichier et transmet son contenu : l'extracteur ne reçoit
   aucun chemin et n'a pas besoin d'accès au disque.
-- Délai maximal par fichier, tailles d'entrée, de décompression et de sortie
-  bornées ; au-delà, le processus est tué et le fichier marqué en échec.
+- 20 secondes par fichier, 64 Mo en entrée, 256 Mo décompressés, 4 Mo de texte en
+  sortie ; au-delà, le processus est tué et le fichier marqué en échec.
+- Si l'AppContainer n'est pas disponible, aucun PDF ni fichier Office n'est lu.
 - Aucune entité XML externe ni DTD ; aucune macro n'est lue.
 
 ### T2. Nom de fichier hostile
@@ -48,8 +54,14 @@ Risque : injection de commande, affichage trompeur, plantage.
 
 Un tel processus a déjà les droits de l'utilisateur. Volt ne prétend pas s'en
 protéger, mais n'élargit pas ses possibilités : aucun canal d'écoute dans
-`volt.exe` hormis le signal d'instance unique, qui sait seulement afficher la
-barre.
+`volt.exe` hormis deux signaux propres à la session, qui savent seulement afficher
+la barre et fermer Volt.
+
+Cas particulier : Volt s'installe sans droits d'administrateur, dans un dossier
+que l'utilisateur peut modifier. Un programme déjà actif sous son compte pourrait
+donc y remplacer `volt-service.exe` avant que l'utilisateur n'accepte
+l'installation du service. L'UAC affiche alors « Éditeur inconnu », comme pour le
+vrai fichier, qui n'est pas signé. Seule une signature de code réglerait ce point.
 
 ### T4. Autre utilisateur de la machine
 
@@ -64,13 +76,21 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 - Le service ne sait que lire : MFT et journal USN. Aucune commande d'écriture ni
   d'exécution n'existe dans le protocole.
 - Canal nommé : clients distants refusés, première instance exigée, ACL limitée
-  aux utilisateurs authentifiés locaux, messages de taille bornée et validés
-  avant toute allocation.
-- Avant de répondre, le service prend l'identité du client et vérifie que celui-ci
-  peut lister le dossier parent. Un nom non accessible n'est ni renvoyé, ni
-  compté, ni signalé par une erreur distincte.
-- Le client vérifie que le serveur du canal est bien le service attendu.
-- Privilèges inutiles retirés du compte de service.
+  aux utilisateurs ouverts localement, sans droit de créer une instance. Demandes
+  de 32 octets au plus, validées avant toute allocation. Un client muet est
+  abandonné après 10 secondes.
+- Avant de répondre, le service prend l'identité du client et ne descend que dans
+  les dossiers que celui-ci peut lister, depuis la racine. Un nom non accessible
+  n'est ni renvoyé, ni compté, ni signalé par une erreur distincte.
+- Le client vérifie que le processus du canal est bien celui du service avant
+  d'écrire quoi que ce soit.
+- Le service tourne depuis `Program Files\Volt Service`, jamais depuis le dossier
+  de l'utilisateur : sinon, tout programme pourrait devenir SYSTEM.
+- Seuls deux privilèges sont conservés (prise d'identité et traversée des
+  dossiers), et le jeton est restreint en écriture.
+- Limites acceptées : quatre clients à la fois, donc un utilisateur peut empêcher
+  les autres d'en profiter (Volt parcourt alors le disque) ; un client apprend
+  qu'un dossier quelconque du disque a été renommé, sans savoir lequel.
 
 ### T6. Fichiers de Volt corrompus ou modifiés
 
@@ -88,7 +108,9 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 
 ### T8. Dépendances et chaîne de publication
 
-- Versions verrouillées, `cargo-deny` et `cargo-audit` à chaque CI.
+- Versions verrouillées, `cargo-deny` et `cargo-audit` à chaque CI. Sept avis « non
+  maintenu », sans faille connue, sont acceptés un par un dans `.cargo/audit.toml`.
+- Analyseurs maison et protocoles soumis au fuzzing à chaque CI.
 - Actions GitHub épinglées par empreinte de commit, jeton en lecture seule par
   défaut, droit d'écriture limité à la publication.
 - Sommes SHA-256 publiées. Les binaires ne sont pas signés : SmartScreen

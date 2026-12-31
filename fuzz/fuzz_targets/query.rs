@@ -1,0 +1,29 @@
+//! Tout ce qui lit le texte tapé dans la barre ou les réglages.
+#![no_main]
+
+use libfuzzer_sys::fuzz_target;
+use volt_core::{calc, config::Config, hotkey::Hotkey, text, units, web};
+
+fuzz_target!(|data: &str| {
+    if let Some(v) = calc::eval(data) {
+        calc::format(v);
+    }
+    units::convert(data);
+    text::fold(data);
+    if let Some(h) = Hotkey::parse(data) {
+        assert_eq!(Hotkey::parse(&h.to_string()), Some(h));
+    }
+    if let Ok(config) = Config::from_toml(data) {
+        assert!(web::is_valid_template(&config.search_engine));
+    }
+    let (template, query) = data.split_once('\n').unwrap_or(("https://a.fr/?q={q}", data));
+    if web::is_valid_template(template)
+        && let Some(url) = web::build_url(template, query)
+    {
+        assert!(url.starts_with("https://") || url.starts_with("http://"));
+        // La recherche ne peut pas changer le site ouvert.
+        let host = |u: &str| u.split('/').nth(2).map(str::to_owned);
+        assert_eq!(host(&url), host(template));
+        assert!(!url.chars().any(|c| c.is_control() || c == '"'));
+    }
+});

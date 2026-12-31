@@ -10,3 +10,14 @@ Choix réversibles, tranchés sans demander, avec leur raison.
 | 4 | Index des noms : textes repliés (minuscules, sans accents) dans un bloc contigu, parcouru en parallèle. | Sur 1 million de noms, un parcours linéaire vectorisé évite la mémoire d'un index inversé. À confirmer par le benchmark. |
 | 5 | Outils de compilation installés dans `~/.local/opt` depuis les paquets Debian signés. | Pas de droits administrateur sur la machine de développement. |
 | 6 | Plan exécuté directement, sans relecture préalable. | L'utilisateur a demandé d'enchaîner les étapes sans attendre son accord. |
+| 7 | Extracteur dans un AppContainer sans capacité, plutôt qu'un jeton restreint. | Plus étroit : coupe aussi le réseau et l'accès aux fichiers de l'utilisateur, avec moins de code. |
+| 8 | Un processus d'extraction par document. | Un document piégé ne peut ni lire ni fausser le suivant. Le coût du lancement est acceptable en arrière-plan. |
+| 9 | Moteur web par défaut : DuckDuckGo. | Il en faut un ; celui-ci ne suit pas les recherches. Modifiable dans les réglages. |
+| 10 | Service copié dans `Program Files` à son installation. | Un service SYSTEM lancé depuis un dossier modifiable par l'utilisateur serait une élévation de privilèges. |
+| 11 | L'état du service NTFS est demandé à Windows, pas enregistré dans les réglages. | Une seule source de vérité : le réglage ne peut pas mentir. |
+| 12 | Avec le service, `System32` et `SysWOW64` sont aussi parcourus normalement. | NTFS ne donne ici qu'un nom par fichier. Ces dossiers contiennent surtout des liens physiques vers `WinSxS`, dont le bon nom manquerait. |
+| 13 | Crate `sandbox-probe`, jamais livrée. | Programme volontairement hostile, pour vérifier que le bac à sable retient bien ce qu'il doit retenir. |
+| 14 | Réglages ouverts par `Ctrl+K`. | `Ctrl+,` n'est pas accessible directement sur tous les claviers. |
+| 15 | `cargo-xwin` remplacé par `cargo clippy --target x86_64-pc-windows-msvc`. | `cargo-xwin` télécharge le SDK de Microsoft, dont la licence doit être acceptée par l'utilisateur. La vérification de types suffit localement ; l'édition des liens se fait en CI. |
+| 16 | Sept avis « non maintenu » acceptés un par un. | Aucune faille connue ni version de remplacement ; quatre ne concernent que Linux. Tout nouvel avis bloque la CI. |
+| 17 | Installateur Inno Setup, sans signature de code. | Présent sur les machines de GitHub, installation par utilisateur. Un certificat de signature est payant. |

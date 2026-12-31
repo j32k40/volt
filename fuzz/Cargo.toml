@@ -1,0 +1,54 @@
+[package]
+name = "volt-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+volt-core = { path = "../crates/core" }
+volt-extract = { path = "../crates/extract" }
+volt-index-names = { path = "../crates/index-names" }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+zip = { version = "9.10.1", default-features = false }
+
+[[bin]]
+name = "protocols"
+path = "fuzz_targets/protocols.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "journal"
+path = "fuzz_targets/journal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "names_file"
+path = "fuzz_targets/names_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "query"
+path = "fuzz_targets/query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "office"
+path = "fuzz_targets/office.rs"
+test = false
+doc = false
+bench = false
+
+# Espace de travail à part : rien d'ici n'entre dans le produit.
+[workspace]

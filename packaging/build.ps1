@@ -25,8 +25,9 @@ $output = (Resolve-Path $dist).Path
 Set-Content "$files\portable.txt" 'Volt garde ses donnees dans le dossier data, a cote de ce fichier. / Volt keeps its data in the data folder next to this file.'
 Compress-Archive "$files\*" "$dist\volt-$version-portable.zip"
 
-Get-ChildItem $dist -File | ForEach-Object {
-    "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-} | Set-Content "$dist\SHA256SUMS.txt.tmp"
-Move-Item "$dist\SHA256SUMS.txt.tmp" "$dist\SHA256SUMS.txt"
+# Fins de ligne Unix, pour être lisible aussi par `sha256sum --check`.
+$sums = Get-ChildItem $dist -File | ForEach-Object {
+    "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)`n"
+}
+Set-Content "$dist\SHA256SUMS.txt" ($sums -join '') -NoNewline
 Get-Content "$dist\SHA256SUMS.txt"

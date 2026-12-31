@@ -1,13 +1,66 @@
 # Volt
 
-Lanceur open source pour Windows 10/11 x64, écrit en Rust : une barre unique pour
-ouvrir des applis, trouver des fichiers et chercher sur le web. Aucune télémétrie,
-aucune connexion réseau par l'appli.
+Lanceur open source pour Windows 10 et 11 (x64), écrit en Rust. Une barre unique
+pour ouvrir des applis, trouver des fichiers et chercher sur le web.
 
-**En développement : aucune version utilisable n'est encore publiée.**
+![La barre de Volt](docs/images/barre.png)
 
-- [Cahier des charges](docs/SPEC.md) et [feuille de route](docs/ROADMAP.md)
-- [Avancement](docs/PROGRESS.md)
-- [Modèle de menace](docs/THREAT_MODEL.md)
+- **Applis** du menu Démarrer et du Store, même avec une faute de frappe.
+- **Fichiers** par leur nom, sur tous les disques locaux, à jour en temps réel.
+- **Contenu** des textes, du code, des PDF, docx, pptx et xlsx, dans les dossiers
+  que vous choisissez.
+- **Web** : votre moteur, et des raccourcis comme `yt chat` pour YouTube.
+- **Calculs, unités et commandes** : `12*7,5`, `10 km en miles`, `verrouiller`.
 
-Licence : [GPL-3.0](LICENSE).
+Aucune télémétrie, aucune connexion réseau par l'appli. Interface en français et en
+anglais.
+
+## Installer
+
+Depuis la [dernière version](https://github.com/j32k40/volt/releases/latest) :
+
+- **`volt-…-setup.exe`** installe Volt pour votre compte, sans droits
+  d'administrateur ;
+- **`volt-…-portable.zip`** se décompresse où vous voulez et garde ses données dans
+  son dossier.
+
+Les programmes ne sont pas signés : Windows peut afficher un avertissement.
+Vérifiez l'empreinte SHA-256 publiée avec la version.
+
+## Utiliser
+
+`Alt+Espace` ouvre la barre. Si une autre appli utilise déjà ce raccourci, Volt le
+signale et vous pouvez en choisir un autre.
+
+| Touche | Effet |
+| --- | --- |
+| `Entrée` | ouvrir |
+| `Ctrl+Entrée` | afficher dans l'Explorateur |
+| `Ctrl+Maj+C` | copier le chemin |
+| `Ctrl+K` | réglages |
+| `Échap` | fermer |
+
+L'arrêt, le redémarrage et la fermeture de session demandent une confirmation.
+
+### Indexation rapide NTFS
+
+Par défaut, Volt parcourt vos disques sans droits particuliers. Une option des
+réglages installe un petit service Windows, en lecture seule, qui lit directement la
+liste des fichiers du disque. Volt ne montre jamais un nom auquel votre compte n'a
+pas accès.
+
+## Désinstaller
+
+Par les réglages de Windows. L'index, les réglages et le service sont supprimés.
+
+Version portable : lancez `volt.exe --uninstall`, puis supprimez le dossier.
+
+## En savoir plus
+
+- [Sécurité](SECURITY.md) et [modèle de menace](docs/THREAT_MODEL.md)
+- [Architecture](docs/ARCHITECTURE.md) et [compilation](docs/BUILD.md)
+- [Mesures et état du projet](docs/PROGRESS.md), [feuille de route](docs/ROADMAP.md)
+
+## Licence
+
+[GPL-3.0](LICENSE). Les licences des composants tiers sont livrées avec le programme.
