@@ -10,7 +10,11 @@ $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $setup = (Get-Item 'target\dist\volt-*-setup.exe').FullName
 
 function Note([string] $what) {
-    "$(Get-Date -Format HH:mm:ss) $env:TOUR $what" | Set-Content "$env:PUBLIC\etape.txt"
+    $line = "$(Get-Date -Format HH:mm:ss.f) $env:TOUR $what"
+    # Écrit jusqu'au disque : à relire si la machine redémarre.
+    $file = [IO.FileStream]::new("$env:PUBLIC\etape.txt", 'Create', 'Write', 'ReadWrite')
+    $bytes = [Text.Encoding]::UTF8.GetBytes($line)
+    $file.Write($bytes, 0, $bytes.Length); $file.Flush($true); $file.Dispose()
 }
 function Check([string] $what, [bool] $ok) {
     Note "apres: $what"
@@ -57,6 +61,7 @@ foreach ($file in 'volt.exe', 'volt-extract.exe', 'volt-service.exe') {
 }
 
 # Premier lancement, puis mise à jour pendant que Volt tourne.
+Note 'lancement de Volt'
 Start-Process "$app\volt.exe" '--background'
 WaitUntil 'index des noms enregistré' { Test-Path "$data\names.idx" }
 $owners = (Get-Acl $data).Access | ForEach-Object { $_.IdentityReference.Value }
@@ -68,6 +73,7 @@ Check 'service en marche après la mise à jour' ((Get-Service VoltNames).Status
 
 # Désinstallation, Volt étant ouvert et lancé au démarrage.
 Set-ItemProperty $run Volt "`"$app\volt.exe`" --background"
+Note 'lancement de Volt'
 Start-Process "$app\volt.exe" '--background'
 WaitUntil 'Volt relancé' { Get-Process volt -ErrorAction Ignore }
 Start-Sleep 3
@@ -84,6 +90,7 @@ Check 'raccourci supprimé' (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Sta
 # Version portable : rien hors de son dossier.
 $portable = Join-Path $env:PUBLIC 'volt-portable'
 Expand-Archive (Get-Item 'target\dist\volt-*-portable.zip') $portable
+Note 'lancement de Volt portable'
 Start-Process "$portable\volt.exe" '--background'
 WaitUntil 'index portable enregistré' { Test-Path "$portable\data\names.idx" }
 Check 'aucune donnée dans le profil' (-not (Test-Path $data))
