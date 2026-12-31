@@ -5621,7 +5621,6 @@ dependencies = [
 name = "volt-bench"
 version = "1.0.0"
 dependencies = [
- "rayon",
  "tempfile",
  "volt-index-content",
  "volt-index-names",

@@ -31,8 +31,10 @@ Risque : exécution de code, blocage, épuisement mémoire, bombe de décompress
 - Un processus par document : un fichier piégé ne voit jamais le suivant.
 - Le parent ouvre le fichier et transmet son contenu : l'extracteur ne reçoit
   aucun chemin et n'a pas besoin d'accès au disque.
-- 20 secondes par fichier, 64 Mo en entrée, 256 Mo décompressés, 4 Mo de texte en
-  sortie ; au-delà, le processus est tué et le fichier marqué en échec.
+- 20 secondes de calcul et 120 secondes de délai réel par fichier, 64 Mo en entrée,
+  256 Mo décompressés, 4 Mo de texte en sortie. Au-delà, le processus est tué. Un
+  dépassement du seul délai réel peut venir d'une machine chargée : le document est
+  alors réessayé, trois fois au plus.
 - Si l'AppContainer n'est pas disponible, aucun PDF ni fichier Office n'est lu.
 - Aucune entité XML externe ni DTD ; aucune macro n'est lue.
 
@@ -47,6 +49,9 @@ Risque : injection de commande, affichage trompeur, plantage.
   pour qu'un `exe` ne puisse pas se faire passer pour un `txt`.
 - Noms UTF-16 invalides conservés sans perte pour l'ouverture, remplacés à
   l'affichage.
+- Afficher un résultat ne provoque aucun accès hors du disque local. Un raccourci
+  (`.lnk`, `.url`) ou un dossier peut désigner son icône sur un serveur : Volt montre
+  l'icône générique du type. Seuls les programmes montrent la leur.
 - Ouvrir un exécutable trouvé par Volt suit les contrôles normaux de Windows
   (SmartScreen, UAC, marque de provenance), qui ne sont jamais contournés.
 
@@ -63,10 +68,19 @@ donc y remplacer `volt-service.exe` avant que l'utilisateur n'accepte
 l'installation du service. L'UAC affiche alors « Éditeur inconnu », comme pour le
 vrai fichier, qui n'est pas signé. Seule une signature de code réglerait ce point.
 
+Volt réduit ce qui peut l'être sans signature :
+
+- Aucune DLL n'est cherchée à côté des programmes : la bibliothèque C est incluse, et
+  les autres DLL ne viennent que de `System32`.
+- Une fois l'accord donné, le programme élevé verrouille son propre fichier avant de le
+  copier dans `Program Files`.
+
 ### T4. Autre utilisateur de la machine
 
 - Index, réglages et journaux sous `%LOCALAPPDATA%\Volt`, avec une ACL protégée
   limitée à l'utilisateur (et SYSTEM).
+- Sur un disque sans droits d'accès (clé USB en FAT ou exFAT), aucun index n'est écrit
+  et le contenu n'est pas indexé. Réglages et statistiques d'usage, eux, le sont.
 - L'objet d'instance unique est propre à la session.
 
 ### T5. Service privilégié d'indexation NTFS (désactivé par défaut)
@@ -78,19 +92,27 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 - Canal nommé : clients distants refusés, première instance exigée, ACL limitée
   aux utilisateurs ouverts localement, sans droit de créer une instance. Demandes
   de 32 octets au plus, validées avant toute allocation. Un client muet est
-  abandonné après 10 secondes.
+  abandonné après 10 secondes, toute connexion après 5 minutes. Un seul volume est lu
+  à la fois, pour borner la mémoire.
 - Avant de répondre, le service prend l'identité du client et ne descend que dans
   les dossiers que celui-ci peut lister, depuis la racine. Un nom non accessible
-  n'est ni renvoyé, ni compté, ni signalé par une erreur distincte.
-- Le client vérifie que le processus du canal est bien celui du service avant
-  d'écrire quoi que ce soit.
+  n'est ni renvoyé, ni compté, ni signalé par une erreur distincte. Les dossiers sont
+  ouverts par numéro, et non par lettre de disque, que le client pourrait rediriger.
+- Du journal, qui garde des noms anciens, le service ne tire aucun nom : il ne donne
+  que les numéros des dossiers changés que le client peut lister. Volt les relit
+  ensuite avec les droits de l'utilisateur.
+- Volt n'ouvre le canal que si le service tourne, puis vérifie que le processus du
+  canal est bien le sien avant d'écrire. Avant cette écriture, un faux serveur ne peut
+  pas prendre l'identité de l'utilisateur (suivi dynamique).
 - Le service tourne depuis `Program Files\Volt Service`, jamais depuis le dossier
   de l'utilisateur : sinon, tout programme pourrait devenir SYSTEM.
 - Seuls deux privilèges sont conservés (prise d'identité et traversée des
-  dossiers), et le jeton est restreint en écriture.
+  dossiers), et le jeton est restreint en écriture. Le service est créé désactivé, et
+  n'est activé qu'une fois ces restrictions en place.
+- Refuser l'accord de Windows à la désinstallation l'interrompt : le service ne reste
+  jamais seul sur la machine.
 - Limites acceptées : quatre clients à la fois, donc un utilisateur peut empêcher
-  les autres d'en profiter (Volt parcourt alors le disque) ; un client apprend
-  qu'un dossier quelconque du disque a été renommé, sans savoir lequel.
+  les autres d'en profiter (Volt parcourt alors le disque).
 
 ### T6. Fichiers de Volt corrompus ou modifiés
 
@@ -101,8 +123,9 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 ### T7. Secrets dans l'index de contenu
 
 - Le contenu n'est indexé que dans les dossiers choisis par l'utilisateur.
-- Exclus par défaut : clés privées, `.env`, coffres de mots de passe, profils de
-  navigateur, fichiers système ou cachés.
+- Exclus par défaut : clés privées (PEM, SSH2, PuTTY, WireGuard), `.env`, coffres et
+  exports de mots de passe, `AppData` et profils de navigateur, fichiers système ou
+  cachés.
 - Ces règles reconnaissent des noms et des emplacements : un secret collé dans un
   `.txt` ordinaire sera indexé. Cette limite est documentée pour l'utilisateur.
 
@@ -111,6 +134,8 @@ Risque : élévation de privilèges, fuite de noms de fichiers inaccessibles.
 - Versions verrouillées, `cargo-deny` et `cargo-audit` à chaque CI. Sept avis « non
   maintenu », sans faille connue, sont acceptés un par un dans `.cargo/audit.toml`.
 - Analyseurs maison et protocoles soumis au fuzzing à chaque CI.
+- Une version publiée est compilée sans cache, celui-ci pouvant venir d'une autre
+  exécution.
 - Actions GitHub épinglées par empreinte de commit, jeton en lecture seule par
   défaut, droit d'écriture limité à la publication.
 - Sommes SHA-256 publiées. Les binaires ne sont pas signés : SmartScreen

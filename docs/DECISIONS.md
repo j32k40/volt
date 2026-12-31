@@ -21,3 +21,9 @@ Choix réversibles, tranchés sans demander, avec leur raison.
 | 15 | `cargo-xwin` remplacé par `cargo clippy --target x86_64-pc-windows-msvc`. | `cargo-xwin` télécharge le SDK de Microsoft, dont la licence doit être acceptée par l'utilisateur. La vérification de types suffit localement ; l'édition des liens se fait en CI. |
 | 16 | Sept avis « non maintenu » acceptés un par un. | Aucune faille connue ni version de remplacement ; quatre ne concernent que Linux. Tout nouvel avis bloque la CI. |
 | 17 | Installateur Inno Setup, sans signature de code. | Présent sur les machines de GitHub, installation par utilisateur. Un certificat de signature est payant. |
+| 18 | Barre toujours présente, masquée par `DWMWA_CLOAK` quand elle est fermée. | Mesuré sur Windows : créer puis dessiner la fenêtre à chaque ouverture donne un p95 de 95 ms, au-delà des 50 ms demandées. |
+| 19 | Le service NTFS donne des numéros de dossiers, jamais les noms du journal. | Le journal garde des noms d'une époque où l'utilisateur n'y avait peut-être pas accès. Relire les dossiers coûte un peu plus, mais ne révèle rien. |
+| 20 | Service en démarrage automatique ordinaire, et non différé. | Différé, il arriverait environ deux minutes après l'ouverture de session, trop tard pour éviter une lecture complète. |
+| 21 | Bibliothèque C incluse dans les programmes. | Évite de chercher `VCRUNTIME140.dll` à côté d'eux, et d'exiger son installation. |
+| 22 | Icône générique pour les raccourcis, `.ico` et dossiers. | La leur peut désigner un serveur : l'afficher s'y connecterait. |
+| 23 | Pas de contenu indexé sur un disque sans droits d'accès. | SPEC.md exige un index lisible par l'utilisateur seul. |

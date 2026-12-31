@@ -36,14 +36,24 @@ flowchart LR
 | --- | --- |
 | interface | affichage et clavier, jamais d'accès disque ni de calcul long |
 | `volt-hotkey` | attend le raccourci global |
-| `volt-worker` | recherche, icônes, lancement |
+| `volt-worker` | recherche des noms, applis, calculs et classement |
+| `volt-passages` | recherche dans le contenu |
+| `volt-shell` | liste des applis et icônes, demandées à Windows |
+| `volt-launch` (un par action) | ouvre, copie ou exécute |
 | `volt-names` | index des noms : lecture initiale, puis changements en direct |
 | `volt-watch` (un par disque) | reçoit les changements de Windows |
+| `volt-volumes` | apprend l'arrivée, le départ et l'éjection des disques |
 | `volt-content` | index du contenu, en priorité basse, en pause sur batterie |
 | `volt-instance` | attend un second lancement ou une demande de fermeture |
 
 Tous attendent un événement : aucun ne se réveille quand il n'y a rien à faire,
 sauf une vérification du focus toutes les 100 ms pendant que la barre est visible.
+
+## La barre
+
+Sa fenêtre existe en permanence. Fermée, elle est masquée par le compositeur de Windows
+(*cloaking*) mais déjà dessinée, vide. L'ouvrir consiste à la placer sur l'écran du
+pointeur, la démasquer et lui donner le clavier : rien n'est à dessiner.
 
 ## Une frappe
 
@@ -51,8 +61,9 @@ sauf une vérification du focus toutes les 100 ms pendant que la barre est visib
 2. `volt-worker` ignore toute demande dont le numéro n'est plus le dernier ; la
    recherche des noms s'interrompt aussi en cours de route.
 3. Applis, calculs, web et fichiers sont classés ensemble et affichés.
-4. Les passages trouvés dans les documents complètent la liste sans déplacer la
-   sélection. Les icônes manquantes arrivent en dernier.
+4. Les passages trouvés dans les documents complètent la liste sans changer la ligne
+   choisie. Les icônes manquantes arrivent de leur côté.
+5. Entrée, pressée avant l'arrivée des résultats, attend ceux de la dernière frappe.
 
 ## Index des noms
 
@@ -61,10 +72,13 @@ en parallèle. Un million de noms tient dans environ 72 Mo. L'index est enregist
 avec une somme de contrôle ; altéré ou d'une autre version, il est reconstruit.
 
 Au lancement, Volt surveille d'abord les disques, puis les lit : aucun changement
-ne se perd entre les deux. Si Windows signale un débordement, tout est relu.
+ne se perd entre les deux. Au tout premier, il commence par le profil de
+l'utilisateur. Si Windows signale un débordement, tout est relu, au plus une fois par
+minute ; l'index continue de suivre les changements pendant ce temps.
 
-Avec le service NTFS, la liste vient de la MFT et le journal USN permet de
-rattraper les changements survenus pendant que Volt était fermé.
+Avec le service NTFS, la liste vient de la MFT. Le journal USN permet de rattraper les
+changements survenus pendant que Volt était fermé : le service donne les numéros des
+dossiers changés, et Volt les relit lui-même.
 
 ## Données
 

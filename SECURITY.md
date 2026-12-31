@@ -14,7 +14,8 @@ Seule la dernière version publiée reçoit des corrections.
   optionnel, avec l'accord demandé par Windows.
 - Les PDF et fichiers Office sont lus dans un processus isolé, sans réseau ni accès
   à vos fichiers.
-- L'index est lisible par vous seul.
+- L'index est lisible par vous seul. Sur une clé USB en FAT ou exFAT, qui ne permet pas
+  cette protection, aucun index n'est écrit et le contenu n'est pas indexé.
 
 ## Ce qu'il faut savoir
 
