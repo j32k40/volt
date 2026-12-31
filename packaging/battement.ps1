@@ -11,7 +11,12 @@ function Keep([string] $text) {
 $failed = 0; $last = ''; $sent = [DateTime]::MinValue
 while ($true) {
     Start-Sleep -Milliseconds 300
-    $step = Get-Content "$env:PUBLIC\etape.txt" -ErrorAction Ignore
+    $step = ''
+    try {
+        # Partage complet : lire ce fichier ne doit jamais gêner le parcours testé.
+        $file = [IO.FileStream]::new("$env:PUBLIC\etape.txt", 'Open', 'Read', 'ReadWrite, Delete')
+        $step = [IO.StreamReader]::new($file).ReadToEnd().Trim(); $file.Dispose()
+    } catch { }
     if ($step -and $step -ne $last) { $last = $step; Keep $step }
     if (((Get-Date) - $sent).TotalSeconds -lt 5) { continue }
     $sent = Get-Date

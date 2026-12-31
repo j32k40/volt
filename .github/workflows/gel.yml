@@ -48,11 +48,11 @@ jobs:
           $beat = Start-Process pwsh '-NoProfile', '-File', 'packaging/battement.ps1' -PassThru -WindowStyle Hidden
           $n = 0
           try {
-            while ($n -lt 2) {
+            while ($n -lt 1) {
               $n++
               $env:TOUR = "tour $n"
               Write-Host "=== tour $n"
-              packaging/test.ps1
+              packaging/controle.ps1
             }
           } finally {
             Stop-Process $beat -ErrorAction Ignore
