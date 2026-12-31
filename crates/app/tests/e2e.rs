@@ -419,13 +419,31 @@ fn text_shortcut_then_history(bar: Window, hotkey: Hotkey, dir: &Path) {
             std::thread::sleep(Duration::from_millis(300));
         }
     };
-    let written = || testing::clipboard_text().replace("\r\n", "\n");
+    // Vu échouer une fois sur dix-sept, rien n'ayant été copié : en cas d'écart, montre où en
+    // était l'écran et ce que donne une seconde copie. L'essai échoue quand même.
+    let expect = |expected: &str| {
+        keys("A C");
+        let written = || testing::clipboard_text().replace("\r\n", "\n");
+        let got = written();
+        if got == expected {
+            return;
+        }
+        let title = testing::foreground_title();
+        save(testing::foreground(), "echec-brouillon");
+        std::thread::sleep(Duration::from_secs(1));
+        let late = written();
+        keys("A C");
+        panic!(
+            "attendu {expected:?}, copié {got:?}, une seconde après {late:?}, \
+             seconde copie {:?}, premier plan {title:?}",
+            written()
+        );
+    };
 
     // « xcdt » ne change pas : l'abréviation n'y est pas un mot entier.
     testing::press_letters("xcdt cdt ").unwrap();
     std::thread::sleep(Duration::from_secs(1));
-    keys("A C");
-    assert_eq!(written(), "xcdt Cordialement,\nZoé ");
+    expect("xcdt Cordialement,\nZoé ");
 
     // Juste après un clic, dans la même fenêtre ; puis avec un signe tapé avec Maj, et une
     // suite tapée sans attendre.
@@ -438,8 +456,7 @@ fn text_shortcut_then_history(bar: Window, hotkey: Hotkey, dir: &Path) {
     testing::press_together(&[testing::VK_SHIFT, testing::VK_1]).unwrap();
     testing::press_letters(" ok").unwrap();
     std::thread::sleep(Duration::from_secs(1));
-    keys("A C");
-    assert_eq!(written(), "Cordialement,\nZoé! ok");
+    expect("Cordialement,\nZoé! ok");
 
     // Des lettres tapées avant le remplacement commencent un mot : pas d'abréviation au
     // milieu. Maj est tenue, donc Volt attend.
@@ -450,8 +467,7 @@ fn text_shortcut_then_history(bar: Window, hotkey: Hotkey, dir: &Path) {
     std::thread::sleep(Duration::from_millis(500));
     testing::press_letters("cdt ").unwrap();
     std::thread::sleep(Duration::from_secs(1));
-    keys("A C");
-    assert_eq!(written(), "Cordialement,\nZoé!Bcdt ");
+    expect("Cordialement,\nZoé!Bcdt ");
 
     clipboard::copy("Rendez-vous à la gare du Nord".as_bytes()).unwrap();
     std::thread::sleep(Duration::from_millis(500));
@@ -467,8 +483,7 @@ fn text_shortcut_then_history(bar: Window, hotkey: Hotkey, dir: &Path) {
     wait("retour au brouillon", LIMIT, in_front);
     std::thread::sleep(Duration::from_secs(1));
     clipboard::copy(b"rien").unwrap();
-    keys("A C");
-    assert_eq!(written(), "Rendez-vous à la gare du Nord");
+    expect("Rendez-vous à la gare du Nord");
     close_notepad();
     let _ = notepad.wait();
 
