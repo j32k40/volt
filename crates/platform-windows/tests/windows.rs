@@ -221,7 +221,8 @@ fn a_drive_that_comes_and_goes_is_followed() {
     use volt_platform_windows::drives::{self, Event, Watch};
     use volt_platform_windows::volumes;
 
-    let tmp = tempfile::tempdir().unwrap();
+    // Un chemin sans nom court (8.3), pour que Windows reconnaisse l'image montée.
+    let tmp = tempfile::tempdir_in(std::env::var_os("PUBLIC").unwrap()).unwrap();
     let disk = tmp.path().join("essai.vhd");
     let script = tmp.path().join("ordres.txt");
     let diskpart = |orders: &str| {
@@ -261,7 +262,16 @@ fn a_drive_that_comes_and_goes_is_followed() {
         Event::Changes(_)
     ));
     while changed.try_recv().is_ok() {}
-    diskpart("select DISQUE\ndetach vdisk");
+    let out = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "Dismount-DiskImage -ImagePath $env:VHD",
+        ])
+        .env("VHD", &disk)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
     while let Event::Changes(_) | Event::Overflow =
         events.recv_timeout(limit).expect("départ non signalé")
     {}

@@ -1,6 +1,6 @@
 //! Réponses aux clients, filtrées selon leurs droits.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -178,8 +178,35 @@ impl Listing {
     }
 }
 
+/// Vrai si le client peut lister ce dossier et tous ceux qui le contiennent. Un dossier
+/// ouvert à tous mais rangé dans un dossier interdit doit rester ignoré du client.
+/// `known` contient au moins la racine, et retient les réponses. `parent` donne le
+/// parent d'un dossier, ou `None` si le client ne peut pas le lister.
+fn is_reachable(
+    id: u64,
+    known: &mut HashMap<u64, bool>,
+    parent: impl Fn(u64) -> Option<u64>,
+) -> bool {
+    let mut below = Vec::new();
+    let mut here = id;
+    let answer = loop {
+        if let Some(answer) = known.get(&here) {
+            break *answer;
+        }
+        // Refusé d'avance : un volume abîmé pourrait contenir une boucle.
+        known.insert(here, false);
+        below.push(here);
+        match parent(here) {
+            Some(above) => here = above,
+            None => break false,
+        }
+    };
+    known.extend(below.into_iter().map(|id| (id, answer)));
+    answer
+}
+
 /// Numéros des dossiers dont le contenu a changé, parmi ceux que le client peut
-/// lister. Il les relit lui-même : aucun nom passé n'est transmis.
+/// atteindre. Il les relit lui-même : aucun nom passé n'est transmis.
 fn changes(pipe: &mut Pipe, drive: u8, since: Position) -> io::Result<bool> {
     let Ok((volume, now)) = Volume::open(drive) else {
         return Ok(false);
@@ -202,9 +229,10 @@ fn changes(pipe: &mut Pipe, drive: u8, since: Position) -> io::Result<bool> {
         let Ok(_client) = pipe.impersonate() else {
             return Ok(false);
         };
+        let mut known = HashMap::from([(volume.root_id, volume.is_listable(volume.root_id))]);
         folders
             .into_iter()
-            .filter(|id| volume.is_listable(*id))
+            .filter(|id| is_reachable(*id, &mut known, |id| volume.parent_if_listable(id)))
             .collect()
     };
     send_batched(pipe, listable, |_| 0, Reply::Folders)?;
@@ -266,6 +294,38 @@ mod tests {
         for (n, node) in nodes.iter().enumerate() {
             assert!(node.parent == 5 || nodes[..n].iter().any(|p| p.id == node.parent));
         }
+    }
+
+    #[test]
+    fn a_folder_is_reachable_only_through_listable_folders() {
+        // 5 racine, 31 ouvert, 32 interdit, 34 ouvert dans 32, 38 et 39 en boucle.
+        let parent = |id| match id {
+            31 | 36 => Some(5),
+            34 => Some(32),
+            35 => Some(34),
+            37 => Some(31),
+            38 => Some(39),
+            39 => Some(38),
+            _ => None,
+        };
+        let mut known = HashMap::from([(5, true)]);
+        for (id, expected) in [
+            (35, false),
+            (34, false),
+            (32, false),
+            (37, true),
+            (31, true),
+            (36, true),
+            (38, false),
+            (39, false),
+            (5, true),
+            // Retenu : même réponse la seconde fois.
+            (35, false),
+            (37, true),
+        ] {
+            assert_eq!(is_reachable(id, &mut known, parent), expected, "{id}");
+        }
+        assert!(!is_reachable(31, &mut HashMap::from([(5, false)]), parent));
     }
 
     #[test]

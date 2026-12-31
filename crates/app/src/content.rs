@@ -250,7 +250,7 @@ impl Service {
                 Event::Changes(changes) => {
                     let Some(index) = index.get() else { return };
                     // La plupart des changements ne concernent aucun document.
-                    if !changes.iter().any(|c| concerns(index, &data, c)) {
+                    if !changes.iter().any(|c| concerns(index, &root, &data, c)) {
                         return;
                     }
                     Message::Changed

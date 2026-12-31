@@ -16,8 +16,8 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
-    FSCTL_ENUM_USN_DATA, FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL, MFT_ENUM_DATA_V0,
-    READ_USN_JOURNAL_DATA_V0, USN_JOURNAL_DATA_V0,
+    FSCTL_ENUM_USN_DATA, FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_FILE_USN_DATA, FSCTL_READ_USN_JOURNAL,
+    MFT_ENUM_DATA_V0, READ_USN_JOURNAL_DATA_V0, USN_JOURNAL_DATA_V0,
 };
 use windows::core::PCWSTR;
 
@@ -195,6 +195,12 @@ impl Volume {
     pub fn is_listable(&self, id: u64) -> bool {
         self.root.open_listable(id).is_ok()
     }
+
+    /// Dossier parent d'un dossier, si l'identité du fil courant a le droit de lister
+    /// ce dernier.
+    pub fn parent_if_listable(&self, id: u64) -> Option<u64> {
+        self.root.open_listable(id).ok()?.parent()
+    }
 }
 
 impl Root {
@@ -242,6 +248,29 @@ impl Root {
 struct Dir(Handle);
 
 impl Dir {
+    fn parent(&self) -> Option<u64> {
+        // Des `u64`, pour l'alignement ; assez pour un nom de 255 caractères.
+        let mut buffer = [0u64; 128];
+        let mut len = 0;
+        // SAFETY: le tampon et sa taille sont transmis ensemble ; le dossier est ouvert.
+        unsafe {
+            DeviceIoControl(
+                self.0.0,
+                FSCTL_READ_FILE_USN_DATA,
+                None,
+                0,
+                Some(buffer.as_mut_ptr().cast()),
+                size_of_val(&buffer) as u32,
+                Some(&mut len),
+                None,
+            )
+        }
+        .ok()?;
+        let bytes: Vec<u8> = buffer.iter().flat_map(|w| w.to_ne_bytes()).collect();
+        let record = usn::records(bytes.get(..len as usize)?).next()?;
+        Some(record.parent)
+    }
+
     /// Chemin actuel, comme « \\?\C:\Users », en UTF-16.
     fn path(&self) -> Result<Vec<u16>> {
         let mut buffer = vec![0u16; 32_768];

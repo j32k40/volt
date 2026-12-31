@@ -139,8 +139,10 @@ fn letter(drive: &Path) -> Option<u8> {
         .filter(u8::is_ascii_uppercase)
 }
 
+/// La moitié des cœurs : le reste de l'ordinateur, et l'indexation du contenu, qui est
+/// en priorité basse, doivent pouvoir avancer pendant une lecture.
 fn threads() -> usize {
-    std::thread::available_parallelism().map_or(2, |n| (n.get() - 1).clamp(1, 8))
+    std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4))
 }
 
 impl Service {

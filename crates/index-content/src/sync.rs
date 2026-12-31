@@ -113,12 +113,16 @@ pub fn sync(
     Ok(report)
 }
 
-/// Vrai si ce changement peut modifier l'index : le reste ne déclenche rien.
-pub fn concerns(index: &ContentIndex, skip: &Path, change: &Change) -> bool {
+/// Vrai si ce changement dans `folder`, l'un des dossiers choisis, peut modifier l'index :
+/// le reste ne déclenche rien.
+pub fn concerns(index: &ContentIndex, folder: &Path, skip: &Path, change: &Change) -> bool {
     let wanted = |path: &Path| {
         !path.starts_with(skip)
+            // Ce qui est au-dessus du dossier choisi ne compte pas : l'utilisateur a pu
+            // en choisir un dans AppData.
             && !path
                 .ancestors()
+                .take_while(|dir| dir.starts_with(folder))
                 .any(|dir| rules::skip_folder(&dir.to_string_lossy()))
     };
     // La taille n'est pas connue ici : toute taille acceptée convient.
@@ -362,7 +366,7 @@ mod tests {
         assert_eq!(meta().unwrap(), before);
 
         let docs = tmp.path().join("docs");
-        let concerned = |change| concerns(&index, &skip, &change);
+        let concerned = |change| concerns(&index, tmp.path(), &skip, &change);
         assert!(concerned(Change::Modified(docs.join("a.txt"))));
         assert!(concerned(Change::Removed(docs.join("a.txt"))));
         assert!(concerned(Change::Removed(docs.join("sous"))));
@@ -375,6 +379,12 @@ mod tests {
         assert!(!concerned(Change::Modified(docs.join("film.mkv"))));
         assert!(!concerned(Change::Removed(docs.join("a.tx"))));
         assert!(!concerned(Change::Added(docs.join("sous/.ssh/config.txt"))));
+
+        // Un dossier choisi dans AppData est suivi comme un autre.
+        let chosen = tmp.path().join("AppData/Local/Notes");
+        let note = Change::Modified(chosen.join("a.txt"));
+        assert!(concerns(&index, &chosen, &skip, &note));
+        assert!(!concerned(note));
     }
 
     #[test]
