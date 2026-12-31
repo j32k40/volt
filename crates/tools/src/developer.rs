@@ -95,6 +95,8 @@ pub fn hash(text: &str, _: &Context) -> Vec<Line> {
     ]
 }
 
+const MAX_DEPTH: usize = 128;
+
 /// Réécrit un JSON valide. Les valeurs sont recopiées telles quelles : un nombre à trente
 /// chiffres les garde tous. `None` s'il est invalide.
 fn reformat(text: &str, wide: bool) -> Option<String> {
@@ -126,6 +128,9 @@ fn reformat(text: &str, wide: bool) -> Option<String> {
                 while chars.next_if(|c| c.is_ascii_whitespace()).is_some() {}
                 if let Some(end) = chars.next_if(|c| matches!(c, '}' | ']')) {
                     out.push(end);
+                } else if depth == MAX_DEPTH {
+                    // La mise en forme grandirait avec le carré de la profondeur.
+                    return None;
                 } else {
                     depth += 1;
                     line(&mut out, depth);
@@ -306,6 +311,9 @@ mod tests {
         let wide = reformat(exact, true).unwrap();
         assert!(wide.starts_with("{\n  \"id\": 12345678901234567890123,\n  \"x\": 1.10,"));
         assert_eq!(reformat(&wide, false).unwrap(), exact);
+        let nested = |n: usize| "[".repeat(n) + "1" + &"]".repeat(n);
+        assert!(reformat(&nested(128), true).is_some());
+        assert!(reformat(&nested(129), true).is_none());
         let token = "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.x";
         assert_eq!(ask(token), [r#"{"sub":"123"}"#, r#"{"alg":"HS256"}"#]);
         assert_eq!(ask("http 404"), ["404 Not Found"]);

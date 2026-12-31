@@ -68,8 +68,8 @@ struct State {
     /// Saisies validées depuis le lancement, jamais enregistrées, et rang de celle rappelée.
     typed: RefCell<Vec<String>>,
     recalled: Cell<usize>,
-    /// Minuteur arrivé à terme pendant un plein écran, à montrer à la prochaine ouverture.
-    missed: RefCell<Option<String>>,
+    /// Minuteurs arrivés à terme, que l'utilisateur n'a pas encore vus à coup sûr.
+    missed: RefCell<Vec<String>>,
     requests: Sender<Request>,
     latest: Latest,
     config: RefCell<Config>,
@@ -438,24 +438,34 @@ impl State {
         bar.global::<Theme>().set_dark(self.is_dark());
     }
 
-    /// Fin d'un minuteur : l'utilisateur écrit peut-être ailleurs, sa frappe y reste.
+    /// Fin d'un minuteur : l'utilisateur écrit peut-être ailleurs, sa frappe y reste. Le
+    /// message est gardé jusqu'à ce qu'il ouvre la barre ou clique dedans.
     fn ring(self: &Rc<Self>, what: String) {
+        let focused = self.bar.upgrade().is_some_and(|bar| {
+            self.open.get() && native(bar.window()).is_some_and(Window::has_focus)
+        });
+        if focused {
+            return self.notice(&what);
+        }
+        self.missed.borrow_mut().push(what);
         let quiet = self.config.borrow().quiet_in_full_screen;
-        if self.open.get() {
-            self.notice(&what);
-        } else if quiet && system::is_full_screen() {
-            self.missed.replace(Some(what));
-        } else {
+        if !quiet || !system::is_full_screen() {
             self.appear(false);
-            self.notice(&what);
+            self.show_missed();
+        }
+    }
+
+    fn show_missed(self: &Rc<Self>) {
+        let missed = self.missed.borrow().join("  ·  ");
+        if !missed.is_empty() {
+            self.notice(&missed);
         }
     }
 
     fn show(self: &Rc<Self>) {
         self.appear(true);
-        if let Some(what) = self.missed.take() {
-            self.notice(&what);
-        }
+        self.show_missed();
+        self.missed.borrow_mut().clear();
     }
 
     /// `focus` : prendre le clavier. Sinon, la barre se referme seule si personne n'y touche.
@@ -509,7 +519,10 @@ impl State {
                 if had_focus && !focus || ignored {
                     state.hide();
                 }
-                had_focus |= focus;
+                if focus && !had_focus {
+                    had_focus = true;
+                    state.missed.borrow_mut().clear();
+                }
             },
         );
     }

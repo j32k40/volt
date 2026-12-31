@@ -231,8 +231,9 @@ Risque : exécuter ce que l'utilisateur n'a pas demandé, ou lire plus que néce
 - Les favoris des navigateurs sont lus dès une recherche de trois lettres, au plus une fois par
   minute, et gardés en mémoire, jamais enregistrés. Seules les adresses `http` et `https` sont
   montrées. L'extension `bookmarks` se désactive dans les réglages.
-- Une commande, un chemin, un nom SSH ou un mot de passe tapés dans la barre ne sont jamais
-  proposés à un moteur de recherche.
+- Un chemin tapé dans la barre n'est jamais proposé à un moteur de recherche. Ce qui suit le
+  mot-clé d'une commande, d'une connexion SSH ou d'un mot de passe non plus, tant que
+  l'extension est active.
 - Les mots de passe proposés viennent du hasard de Windows. Ils sont copiés avec les marques
   qui demandent aux historiques de ne pas les retenir : un programme qui les ignore les verra.
 - Un dossier tapé dans la barre n'est lu que sur une lettre de lecteur. Un lecteur réseau

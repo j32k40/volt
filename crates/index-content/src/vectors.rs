@@ -50,7 +50,8 @@ struct Place {
 }
 
 struct State {
-    file: File,
+    /// Absent juste après un remplacement : il est rouvert à la prochaine demande.
+    file: Option<File>,
     end: u64,
     live: HashMap<Vec<u8>, Place>,
 }
@@ -59,6 +60,15 @@ pub struct Vectors {
     path: PathBuf,
     model: Model,
     state: Mutex<State>,
+}
+
+impl State {
+    fn file(&mut self, path: &Path) -> io::Result<&File> {
+        if self.file.is_none() {
+            self.file = Some(OpenOptions::new().read(true).write(true).open(path)?);
+        }
+        self.file.as_ref().ok_or_else(|| ErrorKind::NotFound.into())
+    }
 }
 
 impl Vectors {
@@ -90,18 +100,15 @@ impl Vectors {
     /// Ouvre le fichier `path`. Il est refait s'il vient d'un autre modèle, et coupé au
     /// premier bloc abîmé.
     pub fn open(path: &Path, model: Model) -> io::Result<Self> {
-        let file = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(path)?;
-        let mut state = State {
-            file,
-            end: HEADER,
-            live: HashMap::new(),
-        };
-        let mut reader = BufReader::with_capacity(BUFFER, &state.file);
+        let mut end = HEADER;
+        let mut live = HashMap::new();
+        let mut reader = BufReader::with_capacity(BUFFER, &file);
         let mut head = [0; HEADER as usize];
         let known = match reader.read_exact(&mut head) {
             Ok(()) => head == header(model),
@@ -115,18 +122,23 @@ impl Vectors {
                 };
                 let place = Place {
                     stamp: block.stamp,
-                    at: state.end,
+                    at: end,
                     len: PREFIX + bytes.len() as u64,
                 };
-                state.live.insert(block.path.to_vec(), place);
-                state.end += place.len;
+                live.insert(block.path.to_vec(), place);
+                end += place.len;
             }
-            state.file.set_len(state.end)?;
+            file.set_len(end)?;
         } else {
-            state.file.set_len(0)?;
-            state.file.seek(SeekFrom::Start(0))?;
-            state.file.write_all(&header(model))?;
+            file.set_len(0)?;
+            file.seek(SeekFrom::Start(0))?;
+            file.write_all(&header(model))?;
         }
+        let state = State {
+            file: Some(file),
+            end,
+            live,
+        };
         Ok(Self {
             path: path.to_owned(),
             model,
@@ -173,8 +185,9 @@ impl Vectors {
         let mut state = self.lock();
         let at = state.end;
         // Après une écriture coupée (disque plein), le bloc suivant repart du même endroit.
-        state.file.seek(SeekFrom::Start(at))?;
-        write_block(&mut state.file, &bytes)?;
+        let mut file = state.file(&self.path)?;
+        file.seek(SeekFrom::Start(at))?;
+        write_block(&mut file, &bytes)?;
         let len = PREFIX + bytes.len() as u64;
         state.end += len;
         state.live.insert(path.to_vec(), Place { stamp, at, len });
@@ -202,7 +215,7 @@ impl Vectors {
         out.write_all(&header(self.model))?;
         let mut end = HEADER;
         {
-            let mut reader = BufReader::with_capacity(BUFFER, &state.file);
+            let mut reader = BufReader::with_capacity(BUFFER, state.file(&self.path)?);
             reader.seek(SeekFrom::Start(0))?;
             let mut at = 0;
             for (_, place) in &mut places {
@@ -217,13 +230,10 @@ impl Vectors {
         let file = out.into_inner().map_err(|e| e.into_error())?;
         file.sync_all()?;
         drop(file);
-        // Windows refuse de remplacer un fichier ouvert : celui-ci est lâché le temps du
-        // changement de nom.
-        state.file = File::open(&other)?;
-        let renamed = std::fs::rename(&other, &self.path);
-        state.file = OpenOptions::new().read(true).write(true).open(&self.path)?;
-        if let Err(e) = renamed {
-            // L'ancien fichier reste en service. Le prochain nettoyage réessaiera.
+        // Windows refuse de remplacer un fichier ouvert : il est lâché, puis rouvert à la
+        // demande suivante. En cas d'échec, l'ancien reste donc en service.
+        state.file = None;
+        if let Err(e) = std::fs::rename(&other, &self.path) {
             let _ = std::fs::remove_file(&other);
             return Err(e);
         }
@@ -246,8 +256,11 @@ impl Vectors {
         }
         let query: Vec<i8> = shrink(query).collect();
         let mut found: Vec<Near> = Vec::new();
-        let state = self.lock();
-        let mut reader = BufReader::with_capacity(BUFFER, &state.file);
+        let mut state = self.lock();
+        state.file(&self.path)?;
+        let state = &*state;
+        let file = state.file.as_ref().ok_or(ErrorKind::NotFound)?;
+        let mut reader = BufReader::with_capacity(BUFFER, file);
         reader.seek(SeekFrom::Start(HEADER))?;
         let mut at = HEADER;
         while at < state.end {

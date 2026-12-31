@@ -217,3 +217,20 @@ fuite de mot de passe. L'essai Windows était vert avant cette relecture.
 | Y18 | basse | identifiants d'extension sensibles aux majuscules | corrigé |
 | Y19 | basse | minuteur en retard après une mise en veille ; perdu à la fermeture | veille corrigée, non vérifiée ; la fermeture est annoncée |
 | Y20 | basse | conception périmée | corrigé |
+
+## Contrôle des corrections de la v1.4
+
+Le même relecteur. Y1 et Y7 étaient incomplets ; ses autres constats viennent des corrections.
+
+| N° | Gravité | Constat | État |
+| --- | --- | --- | --- |
+| Z1 | moyenne | « Aucun résultat » passait devant l'appli trouvée (« win rar ») | corrigé, exemples dans les essais |
+| Z2 | moyenne | un minuteur pouvait passer inaperçu | corrigé : gardé jusqu'à ce que l'utilisateur ouvre la barre |
+| Z3 | moyenne | une panne générale du module marquait tous les documents comme préparés | corrigé : le module est mis à l'épreuve avant d'accuser un document |
+| Z4 | basse | « volume 1 », « réseau »… encore devant le fichier de ce nom | corrigé |
+| Z5 | basse | fichier de vecteurs inutilisable si Windows refuse aussi de le rouvrir | corrigé : rouvert à la demande suivante |
+| Z6 | basse | un JSON très imbriqué remplissait la mémoire | corrigé : 128 niveaux au plus |
+| Z7 | basse | un minuteur annulé réveillait encore Volt | corrigé |
+| Z8 | basse | barre vide sans explication, et saisie effacée par la flèche du haut | corrigé |
+| Z9 | basse | affirmation trop large du modèle de menace | corrigée |
+| Z10 | basse | « Recherche par le sens… » sans fin sur une clé en FAT | corrigé |

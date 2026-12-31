@@ -151,8 +151,8 @@ export component Bar inherits Window {
             focus-on-click: false;
             focus-on-tab-navigation: false;
             capture-key-pressed(event) => {
-                // Sans rien à choisir, la flèche du haut rappelle la dernière saisie.
-                if (event.text == Key.UpArrow && root.rows.length == 0) { root.recalled(); return accept; }
+                // Dans une barre vide, la flèche du haut rappelle la dernière saisie.
+                if (event.text == Key.UpArrow && input.text == "") { root.recalled(); return accept; }
                 if (event.text == Key.UpArrow || event.text == Key.Backtab) { root.move(-1); return accept; }
                 if (event.text == Key.DownArrow || event.text == Key.Tab) { root.move(1); return accept; }
                 // Une touche maintenue ne valide qu'une fois : sinon elle confirmerait l'arrêt.

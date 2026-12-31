@@ -225,7 +225,11 @@ pub fn start(
                         None => break,
                     }
                 }
-                let Some(content) = content.as_ref().filter(|_| latest.is(n)) else {
+                if !latest.is(n) {
+                    continue;
+                }
+                let Some(content) = &content else {
+                    let _ = answers.send(Request::Live(n, live::meaning(Meaning::NotReady, texts)));
                     continue;
                 };
                 if helper.is_none() {
@@ -259,6 +263,7 @@ pub fn start(
         live,
         meaning,
         timers: Vec::new(),
+        alarms: HashMap::new(),
         next_timer: 0,
         last: Search::default(),
         requests: tx.clone(),
@@ -318,6 +323,8 @@ struct Worker {
     live: Sender<Query>,
     meaning: Sender<MeaningQuery>,
     timers: Vec<Running>,
+    /// Les lâcher arrête le fil du minuteur.
+    alarms: HashMap<u64, Sender<()>>,
     next_timer: u64,
     last: Search,
     requests: Sender<Request>,
@@ -357,7 +364,10 @@ impl Worker {
             }
             Request::Run(Action::ReadImage) => self.read_image(),
             Request::Run(Action::Timer(seconds, label)) => self.start_timer(seconds, label),
-            Request::Run(Action::CancelTimer(id)) => self.timers.retain(|t| t.id != id),
+            Request::Run(Action::CancelTimer(id)) => {
+                self.timers.retain(|t| t.id != id);
+                self.alarms.remove(&id);
+            }
             Request::Run(action) => self.run(action),
             Request::Configure(config, texts) => self.configure(*config, texts),
             Request::Reread => self.names.reread(),
@@ -382,6 +392,7 @@ impl Worker {
             Request::Rang(id) => {
                 if let Some(at) = self.timers.iter().position(|t| t.id == id) {
                     let timer = self.timers.remove(at);
+                    self.alarms.remove(&id);
                     system::beep();
                     let text = format!("{} {}", self.texts.timer_done, timer.label);
                     (self.reply)(Reply::Rang(text));
@@ -418,16 +429,23 @@ impl Worker {
         let id = self.next_timer;
         self.next_timer += 1;
         let requests = self.requests.clone();
+        let (alarm, cancelled) = channel::<()>();
         let due = now() + u64::from(seconds);
         let wait = move || {
             while let Some(left @ 1..) = due.checked_sub(now()) {
-                std::thread::sleep(Duration::from_secs(left.min(60)));
+                let wait = Duration::from_secs(left.min(60));
+                if cancelled.recv_timeout(wait) == Err(RecvTimeoutError::Disconnected) {
+                    return;
+                }
             }
             let _ = requests.send(Request::Rang(id));
         };
         let thread = std::thread::Builder::new().name("volt-timer".into());
         match thread.stack_size(64 << 10).spawn(wait) {
-            Ok(_) => self.timers.push(Running { id, label, due }),
+            Ok(_) => {
+                self.timers.push(Running { id, label, due });
+                self.alarms.insert(id, alarm);
+            }
             Err(e) => (self.reply)(Reply::Failed(e.to_string())),
         }
     }

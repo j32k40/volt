@@ -362,8 +362,15 @@ impl Service {
             }
             let count = tries.entry(path.clone()).or_default();
             *count += 1;
-            // Retenu sans passage : il ne bloque plus les suivants.
-            if *count >= MAX_TRIES && vectors.put(&path, stamp, &[]).is_err() {
+            if *count < MAX_TRIES {
+                continue;
+            }
+            // Le document est-il en cause, ou plus rien ne marche, faute de mémoire par
+            // exemple ? Un lot ordinaire de même taille le dit.
+            let text = "mot ".repeat(250);
+            let works = embed(&[text.as_str(); 16]).is_some();
+            // Retenu sans passage, il ne bloque plus les suivants.
+            if !works || vectors.put(&path, stamp, &[]).is_err() {
                 return;
             }
         }

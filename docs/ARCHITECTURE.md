@@ -46,7 +46,7 @@ flowchart LR
 | `volt-passages` | recherche dans le contenu |
 | `volt-live` | extensions qui interrogent Windows : fenêtres, programmes, favoris, dossiers |
 | `volt-meaning` | recherche par le sens, après une pause dans la frappe |
-| `volt-timer` (un par minuteur) | dort jusqu'à l'heure dite |
+| `volt-timer` (un par minuteur) | attend l'heure dite, qu'il vérifie chaque minute |
 | `volt-shell` | liste des applis et icônes, demandées à Windows |
 | `volt-launch` (un par action) | ouvre, copie ou exécute |
 | `volt-names` | index des noms : lecture initiale, puis changements en direct |

@@ -132,12 +132,6 @@ pub const TOOLS: &[Tool] = tools! {
 };
 
 impl Tool {
-    /// Vrai si le mot-clé commence aussi des noms ordinaires, et que l'extension répond à
-    /// n'importe quelle suite.
-    pub fn is_common_word(&self) -> bool {
-        ["case", "count", "url", "hash", "base64"].contains(&self.id)
-    }
-
     /// Vrai si ce qui suit le mot-clé ne doit pas être proposé à un moteur de recherche.
     pub fn is_private(&self) -> bool {
         let private = [

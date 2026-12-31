@@ -270,28 +270,26 @@ impl Sources<'_> {
         let is_path = looks_like_path(query);
         // Lignes qui pourraient passer devant une appli ou un fichier de ce nom.
         let mut guesses = Vec::new();
+        // Un mot-clé suivi d'autres mots est peut-être un nom : « volume 1.pdf ». Un signe, ou
+        // un mot-clé seul, ne laisse pas de doute, sauf « jeu », trop courant.
+        let doubtful = called.is_some_and(|(tool, rest)| {
+            let by_sign = !query.starts_with(char::is_alphanumeric);
+            !by_sign && (!rest.is_empty() || tool.id == "games")
+        });
+        let answers = if doubtful { &mut guesses } else { &mut items };
         if let Some((tool, rest)) = called {
-            let lines = self.tool(tool, rest);
-            if tool.is_common_word() {
-                guesses.extend(lines);
-            } else {
-                items.extend(lines);
-            }
+            answers.extend(self.tool(tool, rest));
         } else {
             let found = volt_tools::recognized(query, self.tools, &self.config.disabled_tools);
-            items.extend(found.into_iter().map(|line| self.line(line)));
+            answers.extend(found.into_iter().map(|line| self.line(line)));
         }
-        items.extend(self.live.first.iter().cloned());
-        if self.live.first.is_empty() && (is_path || called.is_some_and(asks_windows)) {
-            // Windows n'a pas encore répondu, ou n'a rien trouvé. Entrée ne doit pas envoyer
-            // un nom de serveur ou de dossier à un moteur de recherche.
-            let t = self.texts;
-            let title = if self.live.done {
-                t.nothing_found
-            } else {
-                t.one_moment
-            };
-            items.push(self.message(title, "", "", Action::Nothing));
+        answers.extend(self.live.first.iter().cloned());
+        let unanswered =
+            self.live.first.is_empty() && (is_path || called.is_some_and(asks_windows));
+        if unanswered && !self.live.done {
+            // Entrée ne doit pas envoyer un nom de serveur ou de dossier à un moteur de
+            // recherche avant que Windows n'ait répondu.
+            answers.push(self.message(self.texts.one_moment, "", "", Action::Nothing));
         }
         items.extend(self.answer(query));
         items.extend(self.text_shortcut(query));
@@ -361,6 +359,8 @@ impl Sources<'_> {
         // Un réglage ne passe avant les fichiers que si la saisie est exactement son nom.
         let exact = |i: &Item| text::fold(&i.title) == text::fold(query);
         if !had_apps && pages.first().is_some_and(exact) {
+            // Un dossier de ce nom exact reste devant.
+            items.extend(files.extract_if(.., |f| exact(f)));
             items.push(pages.remove(0));
         }
         items.append(&mut files);
@@ -388,6 +388,12 @@ impl Sources<'_> {
         items.extend(
             fallback.map(|url| self.web(&format!("{} : {query}", self.texts.search_web), url)),
         );
+        if items.is_empty() {
+            items.push(match called {
+                Some((tool, _)) if !unanswered => self.reminder(tool),
+                _ => self.message(self.texts.nothing_found, "", "", Action::Nothing),
+            });
+        }
         items
     }
 
@@ -1169,9 +1175,38 @@ mod tests {
             ("x files", "X-Files.mkv"),
             ("casse noisette", "Casse-noisette.mp3"),
             ("uuid generator", "uuid generator.txt"),
+            ("volume 1", "Volume 1.pdf"),
+            ("emoji pack", "emoji pack.zip"),
+            ("kill bill", "Kill Bill.mkv"),
+            ("ssh config", "ssh config.txt"),
+            ("réseau", "Réseau"),
         ] {
             assert_eq!(first(query, &[], &[file(name)]), name, "{query}");
         }
-        assert_eq!(first("bluetooth", &[], &[file("Bluetooth")]), "Bluetooth");
+        // Windows a répondu sans rien trouver : l'appli approchante passe devant.
+        let nothing = Live {
+            done: true,
+            ..NOTHING
+        };
+        let found = |query: &str, apps: &[App]| {
+            let source = Sources {
+                apps,
+                config: &Config::default(),
+                usage: &Usage::default(),
+                files: &[],
+                passages: &[],
+                history: None,
+                live: &nothing,
+                timers: &[],
+                tools: &tools(),
+                texts: Lang::Fr.texts(),
+                now: 0,
+            };
+            source.results(query).remove(0).title
+        };
+        assert_eq!(found("win rar", &[app("WinRAR")]), "WinRAR");
+        assert_eq!(found("ssh a b", &[]), Lang::Fr.texts().nothing_found);
+        // Une extension privée sans réponse dit comment s'en servir.
+        assert_eq!(found("mdp wifi", &[]), "Mot de passe au hasard");
     }
 }
